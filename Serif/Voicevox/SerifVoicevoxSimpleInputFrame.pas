@@ -182,7 +182,7 @@ begin
   Color := A2SCPanelBackground;
   Font.Color := A2SCPanelText;
   FExpandedHeight := EXPANDED_HEIGHT;
-  FDictionaryExpandedHeight := 560;
+  FDictionaryExpandedHeight := 500;
 
   FCharaIconRenderer := TSerifCharaIconRenderer.Create;
   FSpeakerCatalog := TSerifVoicevoxSpeakerCatalog.Create;

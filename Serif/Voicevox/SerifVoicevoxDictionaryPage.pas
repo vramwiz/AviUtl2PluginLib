@@ -37,6 +37,7 @@ type
     FListNewButton: TDarkButton;
     FListPanel: TPanel;
     FListTitle: TLabel;
+    FLayingOut: Boolean;
     FLoadPending: Boolean;
     FLoaded: Boolean;
     FNewButton: TDarkButton;
@@ -84,6 +85,7 @@ type
     procedure FilterChange(Sender: TObject);
     function GetDirty: Boolean;
     procedure Initialize;
+    procedure LayoutGraph;
     procedure LayoutPages;
     procedure ListSelection(Sender: TObject);
     function NewButton(const Caption: string; ParentControl: TWinControl; Handler: TNotifyEvent): TDarkButton;
@@ -107,6 +109,7 @@ type
     procedure UpdateList;
     procedure UpdateState;
   protected
+    procedure ChangeScale(M, D: Integer; isDpiChange: Boolean); override;
     procedure Resize; override;
   public
     // 登録と一覧を同じ親ページ内へ作成する。API要求は専用ワーカーで直列に実行する。
@@ -140,10 +143,66 @@ implementation
 
 uses
   System.SysUtils, System.Math, System.Generics.Collections, System.Generics.Defaults,
-  AviUtl2StyleColors;
+  Vcl.Graphics, AviUtl2StyleColors, DarkThemeColors, DarkThemeMetrics;
+
+type
+  TDictionaryWordList = class(TDarkListBox)
+  protected
+    procedure DrawItem(Index: Integer; ARect: TRect; State: TOwnerDrawState); override;
+  end;
 
 const
+  DICTIONARY_FONT_HEIGHT = 13;
+  COMBO_FONT_HEIGHT = 12;
+  GRAPH_HEIGHT = 104;
   WordTypes: array[0..4] of string = ('PROPER_NOUN', 'COMMON_NOUN', 'VERB', 'ADJECTIVE', 'SUFFIX');
+  WordTypeLabels: array[0..4] of string = ('固有名詞', '普通名詞', '動詞', '形容詞', '接尾語');
+
+procedure TDictionaryWordList.DrawItem(Index: Integer; ARect: TRect; State: TOwnerDrawState);
+var
+  Detail: string;
+  DetailRect: TRect;
+  Padding: Integer;
+  Page: TSerifVoicevoxDictionaryPage;
+  Word: TSerifVoicevoxDictionaryWord;
+begin
+  Page := TSerifVoicevoxDictionaryPage(Owner);
+  if (Index < 0) or (Index >= Length(Page.FVisibleWords)) then
+  begin
+    inherited;
+    Exit;
+  end;
+
+  Word := Page.FWords[Page.FVisibleWords[Index]];
+  Canvas.Font.Assign(Font);
+  if odSelected in State then
+  begin
+    Canvas.Brush.Color := DarkThemeListSelection;
+    Canvas.Font.Color := DarkThemeListSelectionText;
+  end
+  else
+  begin
+    Canvas.Brush.Color := DarkThemeListBackground;
+    if Enabled then Canvas.Font.Color := DarkThemeListText
+    else Canvas.Font.Color := DarkThemeControlDisabledText;
+  end;
+  Canvas.Brush.Style := bsSolid;
+  Canvas.FillRect(ARect);
+  if odFocused in State then Canvas.DrawFocusRect(ARect);
+
+  Padding := Page.FDpiContext.Scale(4);
+  InflateRect(ARect, -Padding, 0);
+  DetailRect := ARect;
+  ARect.Bottom := ARect.Top + ARect.Height div 2;
+  DetailRect.Top := ARect.Bottom;
+  Canvas.Brush.Style := bsClear;
+  DrawText(Canvas.Handle, PChar(Word.Surface), Length(Word.Surface), ARect,
+    DT_SINGLELINE or DT_VCENTER or DT_END_ELLIPSIS or DT_NOPREFIX);
+  Detail := Format('%s  [%d]', [Word.Pronunciation, Word.AccentType]);
+  DrawText(Canvas.Handle, PChar(Detail), Length(Detail), DetailRect,
+    DT_SINGLELINE or DT_VCENTER or DT_END_ELLIPSIS or DT_NOPREFIX);
+  Canvas.Brush.Style := bsSolid;
+end;
 
 constructor TSerifVoicevoxDictionaryPage.Create(AOwner: TComponent);
 begin
@@ -162,12 +221,13 @@ begin
 
   FStatus := NewLabel('', Self);
   FStatus.Align := alBottom;
-  FStatus.AutoSize := False;
   FStatus.WordWrap := True;
+  FStatus.Layout := tlTop;
   CreateEditor;
   CreateList;
   FOriginal := TSerifVoicevoxDictionaryWord.NewWord;
   FListPanel.Visible := False;
+  ApplyDpi;
 end;
 
 destructor TSerifVoicevoxDictionaryPage.Destroy;
@@ -189,6 +249,8 @@ begin
   Result := TLabel.Create(Self);
   Result.Parent := ParentControl;
   Result.Caption := Caption;
+  Result.AutoSize := False;
+  Result.Layout := tlCenter;
 end;
 
 function TSerifVoicevoxDictionaryPage.NewEdit(ParentControl: TWinControl): TDarkEdit;
@@ -196,7 +258,7 @@ begin
   Result := TDarkEdit.Create(Self);
   Result.Parent := ParentControl;
   Result.DpiContext := FDpiContext;
-  Result.DesignFontHeight := 13;
+  Result.DesignFontHeight := DICTIONARY_FONT_HEIGHT;
   Result.OnKeyDown := FieldKeyDown;
 end;
 
@@ -230,19 +292,24 @@ begin
   FSurface := NewEdit(FEditorBody);
   FSurface.OnChange := SurfaceChange;
   FAnalyzeButton := NewButton('読みを取得', FEditorBody, AnalyzeClick);
-  FReadingLabel := NewLabel('読み（カタカナ）', FEditorBody);
+  FReadingLabel := NewLabel('読み', FEditorBody);
   FReading := NewEdit(FEditorBody);
+  FReading.TextHint := 'カタカナ';
   FReading.OnChange := ReadingChange;
   FTypeLabel := NewLabel('品詞', FEditorBody);
   FType := TDarkComboBox.Create(Self);
   FType.Parent := FEditorBody;
   FType.DpiContext := FDpiContext;
+  FType.DesignFontHeight := COMBO_FONT_HEIGHT;
+  FType.DesignItemHeight := 20;
   FType.OnChange := AccentChanged;
   FType.OnKeyDown := FieldKeyDown;
   FPriorityLabel := NewLabel('優先度', FEditorBody);
   FPriority := TDarkComboBox.Create(Self);
   FPriority.Parent := FEditorBody;
   FPriority.DpiContext := FDpiContext;
+  FPriority.DesignFontHeight := COMBO_FONT_HEIGHT;
+  FPriority.DesignItemHeight := 20;
   FPriority.Hint := '大きいほど、この読み方を優先します。';
   FPriority.ShowHint := True;
   FPriority.OnChange := AccentChanged;
@@ -251,6 +318,10 @@ begin
   FAccent := TDarkComboBox.Create(Self);
   FAccent.Parent := FEditorBody;
   FAccent.DpiContext := FDpiContext;
+  FAccent.DesignFontHeight := COMBO_FONT_HEIGHT;
+  FAccent.DesignItemHeight := 20;
+  FAccent.Hint := '音が下がる直前の拍を選びます。';
+  FAccent.ShowHint := True;
   FAccent.OnChange := AccentChanged;
   FAccent.OnKeyDown := FieldKeyDown;
   FAccentScroll := TScrollBox.Create(Self);
@@ -263,13 +334,17 @@ begin
   FAccentPaint.AllowPhraseEditing := False;
   FAccentPaint.OnAccentPosition := AccentPosition;
   FAccentPaint.OnPreview := PreviewClick;
-  FAccentHint := NewLabel('線をドラッグしてアクセントを変更。末尾の「ガ」は確認用です。', FEditorBody);
+  FAccentHint := NewLabel('線をドラッグして調整。末尾の「ガ」は確認用です。', FEditorBody);
+  FAccentHint.Layout := tlTop;
   FAccentHint.WordWrap := True;
-  FAccentHint.AutoSize := False;
   FSaveButton := NewButton('登録', FEditorBody, SaveClick);
-  FWordPreviewButton := NewButton('登録してセリフ試聴', FEditorBody, PreviewClick);
-  FBackButton := NewButton('登録して読みへ戻る', FEditorBody, BackClick);
-  FNewButton := NewButton('新しい単語', FEditorBody, NewClick);
+  FWordPreviewButton := NewButton('登録・試聴', FEditorBody, PreviewClick);
+  FWordPreviewButton.Hint := '登録または更新してセリフ全体を試聴します。';
+  FWordPreviewButton.ShowHint := True;
+  FBackButton := NewButton('登録・戻る', FEditorBody, BackClick);
+  FBackButton.Hint := '登録または更新して読みの編集に戻ります。';
+  FBackButton.ShowHint := True;
+  FNewButton := NewButton('新規', FEditorBody, NewClick);
   FResetButton := NewButton('変更を戻す', FEditorBody, ResetClick);
 end;
 
@@ -280,12 +355,11 @@ begin
   FListPanel.Align := alClient;
   FListPanel.BevelOuter := bvNone;
   FListPanel.Color := Color;
-  FListTitle := NewLabel('登録済み単語　選択して編集／削除', FListPanel);
+  FListTitle := NewLabel('登録済み単語', FListPanel);
   FListTitle.Align := alTop;
-  FListTitle.AutoSize := False;
   FFilter := NewEdit(FListPanel);
   FFilter.Align := alTop;
-  FFilter.TextHint := '単語・読みで絞り込み';
+  FFilter.TextHint := '単語・読みで検索';
   FFilter.OnChange := FilterChange;
   FListActions := TPanel.Create(Self);
   FListActions.Parent := FListPanel;
@@ -297,24 +371,39 @@ begin
   FDeleteButton := NewButton('削除', FListActions, DeleteClick);
   FDeleteCancel := NewButton('削除取消', FListActions, DeleteCancelClick);
   FDeleteCancel.Visible := False;
-  FRefreshButton := NewButton('一覧を更新', FListActions, RefreshClick);
-  FList := TDarkListBox.Create(Self);
+  FRefreshButton := NewButton('再読込', FListActions, RefreshClick);
+  FRefreshButton.Hint := '辞書一覧を更新します。';
+  FRefreshButton.ShowHint := True;
+  FList := TDictionaryWordList.Create(Self);
   FList.Parent := FListPanel;
   FList.Align := alClient;
   FList.DpiContext := FDpiContext;
-  FList.DesignFontHeight := 13;
-  FList.DesignItemHeight := 28;
+  FList.DesignFontHeight := DICTIONARY_FONT_HEIGHT;
+  FList.DesignItemHeight := 38;
   FList.OnClick := ListSelection;
   FList.OnDblClick := EditClick;
   FList.OnKeyDown := FieldKeyDown;
 end;
 
 procedure TSerifVoicevoxDictionaryPage.ApplyDpi;
+var
+  I: Integer;
 begin
+  if not Assigned(FList) or (csDestroying in ComponentState) then Exit;
   FDpiContext.UpdateFromControl(Self);
-  Font.Height := -MulDiv(13, CurrentPPI, 96);
-  FAccentPaint.Font.Height := -MulDiv(14, CurrentPPI, 96);
+  Font.Height := FDpiContext.Metrics.FontHeight(DICTIONARY_FONT_HEIGHT);
+  FAccentPaint.Font.Height := FDpiContext.Metrics.FontHeight(14);
+  // 先にDPI通知を受けた子でも、VCLのChangeScale後に基準値から再計算する。
+  for I := 0 to ComponentCount - 1 do
+    if Components[I] is TControl then
+      TControl(Components[I]).Perform(CM_DARKTHEME_DPICHANGED, FDpiContext.Dpi, 0);
   LayoutPages;
+end;
+
+procedure TSerifVoicevoxDictionaryPage.ChangeScale(M, D: Integer; isDpiChange: Boolean);
+begin
+  inherited;
+  ApplyDpi;
 end;
 
 procedure TSerifVoicevoxDictionaryPage.Resize;
@@ -325,19 +414,63 @@ end;
 
 procedure TSerifVoicevoxDictionaryPage.LayoutPages;
 var
-  ContentWidth: Integer;
+  Available: Integer;
+  ContentRight: Integer;
   Gap: Integer;
-  LabelWidth: Integer;
+  LabelHeight: Integer;
+  Measure: TBitmap;
+  Metrics: TDarkThemeMetrics;
+  PriorityMinWidth: Integer;
+  PriorityWidth: Integer;
   RowHeight: Integer;
+  ScrollbarDpi: Integer;
+  TextRect: TRect;
+  TypeMinWidth: Integer;
+  TypeWidth: Integer;
   X: Integer;
   Y: Integer;
-  procedure PlaceButton(Button: TDarkButton; const LogicalWidth: Integer; const MaxWidth: Integer);
+
+  function LabelWidth(LabelControl: TLabel): Integer;
+  begin
+    Measure.Canvas.Font.Assign(LabelControl.Font);
+    Result := Measure.Canvas.TextWidth(LabelControl.Caption) + Gap;
+  end;
+
+  function ComboWidth(Combo: TDarkComboBox; const Sample: string): Integer;
+  begin
+    Measure.Canvas.Font.Assign(Combo.Font);
+    // TDarkComboBoxの描画領域と同じ矢印幅・左右余白を確保する。
+    Result := Measure.Canvas.TextWidth(Sample) + GetSystemMetrics(SM_CXVSCROLL) + 10;
+  end;
+
+  procedure PlaceField(LabelControl: TLabel; Field: TControl; const MinFieldWidth: Integer);
+  var
+    CaptionWidth: Integer;
+  begin
+    CaptionWidth := LabelWidth(LabelControl);
+    if Available >= CaptionWidth + Gap + MinFieldWidth then
+    begin
+      LabelControl.SetBounds(Gap, Y, CaptionWidth, RowHeight);
+      Field.SetBounds(Gap + CaptionWidth + Gap, Y, Available - CaptionWidth - Gap, RowHeight);
+    end
+    else
+    begin
+      LabelControl.SetBounds(Gap, Y, Available, LabelHeight);
+      Inc(Y, LabelHeight);
+      Field.SetBounds(Gap, Y, Available, RowHeight);
+    end;
+    Inc(Y, Max(RowHeight, Field.Height) + Gap);
+  end;
+
+  procedure PlaceButton(Button: TDarkButton);
   var
     ButtonWidth: Integer;
   begin
     if not Button.Visible then Exit;
-    ButtonWidth := Min(MulDiv(LogicalWidth, CurrentPPI, 96), MaxWidth);
-    if (X > Gap) and (X + ButtonWidth > MaxWidth) then
+    Measure.Canvas.Font.Assign(Button.Font);
+    ButtonWidth := Min(Available, Max(Metrics.Scale(36),
+      Measure.Canvas.TextWidth(Button.Caption) + Metrics.Scale(10)));
+    if (X > Gap) and (X + ButtonWidth > ContentRight) then
     begin
       X := Gap;
       Inc(Y, RowHeight + Gap);
@@ -345,53 +478,87 @@ var
     Button.SetBounds(X, Y, ButtonWidth, RowHeight);
     Inc(X, ButtonWidth + Gap);
   end;
+
 begin
-  if not Assigned(FResetButton) or not Assigned(FList) then Exit;
-  Gap := MulDiv(6, CurrentPPI, 96);
-  RowHeight := MulDiv(30, CurrentPPI, 96);
-  LabelWidth := MulDiv(104, CurrentPPI, 96);
-  // 未接続の親のハンドルを作らないよう、配置計算にはWidthだけを使う。
-  ContentWidth := Max(MulDiv(220, CurrentPPI, 96), FEditor.Width - MulDiv(24, CurrentPPI, 96));
-  FStatus.Height := MulDiv(44, CurrentPPI, 96);
-  FEditorBody.Height := MulDiv(370, CurrentPPI, 96);
-  FTitle.SetBounds(Gap, Gap, ContentWidth - Gap, RowHeight);
-  FSurfaceLabel.SetBounds(Gap, RowHeight + Gap, LabelWidth, RowHeight);
-  FSurface.SetBounds(LabelWidth, RowHeight + Gap, ContentWidth - LabelWidth, RowHeight);
-  FReadingLabel.SetBounds(Gap, 2 * (RowHeight + Gap), LabelWidth, RowHeight);
-  FReading.SetBounds(LabelWidth, 2 * (RowHeight + Gap), ContentWidth - LabelWidth, RowHeight);
-  FTypeLabel.SetBounds(Gap, 3 * (RowHeight + Gap), MulDiv(36, CurrentPPI, 96), RowHeight);
-  FType.SetBounds(MulDiv(36, CurrentPPI, 96), 3 * (RowHeight + Gap),
-    MulDiv(88, CurrentPPI, 96), RowHeight);
-  FPriorityLabel.SetBounds(MulDiv(132, CurrentPPI, 96), 3 * (RowHeight + Gap),
-    MulDiv(36, CurrentPPI, 96), RowHeight);
-  FPriority.SetBounds(MulDiv(168, CurrentPPI, 96), 3 * (RowHeight + Gap),
-    MulDiv(52, CurrentPPI, 96), RowHeight);
-  FAccentLabel.SetBounds(Gap, 4 * (RowHeight + Gap), LabelWidth, RowHeight);
-  FAccent.SetBounds(LabelWidth, 4 * (RowHeight + Gap), ContentWidth - LabelWidth, RowHeight);
-  FAccentScroll.SetBounds(Gap, 5 * (RowHeight + Gap), ContentWidth - Gap,
-    MulDiv(120, CurrentPPI, 96));
-  UpdateGraph;
-  Y := FAccentScroll.Top + FAccentScroll.Height + Gap;
-  FAccentHint.SetBounds(Gap, Y, ContentWidth - Gap, MulDiv(36, CurrentPPI, 96));
-  Inc(Y, FAccentHint.Height + Gap);
-  X := Gap;
-  PlaceButton(FSaveButton, 70, ContentWidth);
-  PlaceButton(FWordPreviewButton, 160, ContentWidth);
-  PlaceButton(FBackButton, 160, ContentWidth);
-  PlaceButton(FAnalyzeButton, 100, ContentWidth);
-  PlaceButton(FNewButton, 100, ContentWidth);
-  PlaceButton(FResetButton, 100, ContentWidth);
-  FEditorBody.Height := Y + RowHeight + Gap;
-  FListTitle.Height := RowHeight;
-  ContentWidth := Max(RowHeight, FListPanel.Width - Gap);
-  X := Gap;
-  Y := Gap;
-  PlaceButton(FListNewButton, 54, ContentWidth);
-  PlaceButton(FEditButton, 54, ContentWidth);
-  PlaceButton(FDeleteButton, 90, ContentWidth);
-  PlaceButton(FDeleteCancel, 90, ContentWidth);
-  PlaceButton(FRefreshButton, 100, ContentWidth);
-  FListActions.Height := Y + RowHeight + Gap;
+  if FLayingOut or (csDestroying in ComponentState) or not Assigned(FList) then Exit;
+  Measure := TBitmap.Create;
+  FLayingOut := True;
+  try
+    Metrics := FDpiContext.Metrics;
+    Gap := Metrics.Scale(2);
+    LabelHeight := Metrics.Scale(20);
+    RowHeight := Metrics.Scale(26);
+    FStatus.Height := Metrics.Scale(40);
+
+    // ネイティブのスクロールバー幅は、埋め込み時にVCLのDPIと異なることがある。
+    ScrollbarDpi := Metrics.Dpi;
+    if FEditor.HandleAllocated then ScrollbarDpi := GetDpiForWindow(FEditor.Handle);
+    Available := Max(1, FEditor.Width - Gap * 2 -
+      GetSystemMetricsForDpi(SM_CXVSCROLL, ScrollbarDpi));
+    ContentRight := Gap + Available;
+    Y := Gap;
+    FTitle.SetBounds(Gap, Y, Available, LabelHeight);
+    Inc(Y, LabelHeight + Gap);
+    PlaceField(FSurfaceLabel, FSurface, Metrics.Scale(54));
+    PlaceField(FReadingLabel, FReading, Metrics.Scale(54));
+
+    TypeMinWidth := ComboWidth(FType, WordTypeLabels[0]);
+    PriorityMinWidth := ComboWidth(FPriority, '10');
+    PriorityWidth := Max(PriorityMinWidth, LabelWidth(FPriorityLabel));
+    TypeWidth := Available - PriorityWidth - Gap;
+    if TypeWidth >= TypeMinWidth then
+    begin
+      FTypeLabel.SetBounds(Gap, Y, TypeWidth, LabelHeight);
+      FPriorityLabel.SetBounds(ContentRight - PriorityWidth, Y, PriorityWidth, LabelHeight);
+      Inc(Y, LabelHeight);
+      FType.SetBounds(Gap, Y, TypeWidth, RowHeight);
+      FPriority.SetBounds(ContentRight - PriorityWidth, Y, PriorityWidth, RowHeight);
+      Inc(Y, Max(FType.Height, FPriority.Height) + Gap);
+    end
+    else
+    begin
+      PlaceField(FTypeLabel, FType, TypeMinWidth);
+      PlaceField(FPriorityLabel, FPriority, PriorityMinWidth);
+    end;
+    PlaceField(FAccentLabel, FAccent, ComboWidth(FAccent, '99拍目'));
+
+    FAccentScroll.SetBounds(Gap, Y, Available, Metrics.Scale(GRAPH_HEIGHT) +
+      GetSystemMetricsForDpi(SM_CYHSCROLL, ScrollbarDpi));
+    LayoutGraph;
+    Y := FAccentScroll.Top + FAccentScroll.Height + Gap;
+    Measure.Canvas.Font.Assign(FAccentHint.Font);
+    TextRect := Rect(0, 0, Available, 0);
+    DrawText(Measure.Canvas.Handle, PChar(FAccentHint.Caption), Length(FAccentHint.Caption),
+      TextRect, DT_CALCRECT or DT_WORDBREAK or DT_NOPREFIX);
+    FAccentHint.SetBounds(Gap, Y, Available, TextRect.Height);
+    Inc(Y, FAccentHint.Height + Gap);
+    X := Gap;
+    PlaceButton(FSaveButton);
+    PlaceButton(FAnalyzeButton);
+    PlaceButton(FWordPreviewButton);
+    PlaceButton(FBackButton);
+    PlaceButton(FNewButton);
+    PlaceButton(FResetButton);
+    FEditorBody.Height := Y + RowHeight + Gap;
+
+    FListTitle.Height := LabelHeight + Gap;
+    FFilter.Height := RowHeight;
+    if FListPanel.Width < Metrics.Scale(144) then FFilter.TextHint := '検索'
+    else FFilter.TextHint := '単語・読みで検索';
+    Available := Max(1, FListPanel.Width - Gap * 2);
+    ContentRight := Gap + Available;
+    X := Gap;
+    Y := Gap;
+    PlaceButton(FListNewButton);
+    PlaceButton(FEditButton);
+    PlaceButton(FDeleteButton);
+    PlaceButton(FDeleteCancel);
+    PlaceButton(FRefreshButton);
+    FListActions.Height := Y + RowHeight + Gap;
+  finally
+    Measure.Free;
+    FLayingOut := False;
+  end;
 end;
 
 function TSerifVoicevoxDictionaryPage.Draft: TSerifVoicevoxDictionaryWord;
@@ -421,7 +588,7 @@ var
 begin
   if FInitialized then Exit;
   // ComboBoxのItemsとItemIndexはHandleを要求するため、最初のページ表示まで遅延する。
-  FType.Items.AddStrings(['固有名詞', '普通名詞', '動詞', '形容詞', '接尾語']);
+  FType.Items.AddStrings(WordTypeLabels);
   for I := 0 to 10 do FPriority.Items.Add(IntToStr(I));
   FInitialized := True;
   Restore(FOriginal);
@@ -460,8 +627,8 @@ begin
   FAccent.Items.BeginUpdate;
   try
     FAccent.Items.Clear;
-    FAccent.Items.Add('平板（下げない）');
-    for I := 1 to Count do FAccent.Items.Add(Format('%d拍目の後で下げる', [I]));
+    FAccent.Items.Add('平板');
+    for I := 1 to Count do FAccent.Items.Add(Format('%d拍目', [I]));
     FAccent.ItemIndex := EnsureRange(AccentType, 0, Count);
   finally
     FAccent.Items.EndUpdate;
@@ -479,8 +646,17 @@ begin
   if Length(TSerifVoicevoxUserDictionary.Moras(Word.Pronunciation)) = 0 then FAccentPaint.Clear
   else FAccentPaint.SetQueryJson(
     TSerifVoicevoxUserDictionary.AccentDisplay(Word.Pronunciation, Word.AccentType));
-  FAccentPaint.SetBounds(0, 0, Max(FAccentScroll.Width - MulDiv(18, CurrentPPI, 96),
-    FAccentPaint.ContentWidth), MulDiv(92, CurrentPPI, 96));
+  LayoutGraph;
+end;
+
+procedure TSerifVoicevoxDictionaryPage.LayoutGraph;
+var
+  GraphWidth: Integer;
+begin
+  GraphWidth := FAccentScroll.Width;
+  if FInitialized then GraphWidth := Max(GraphWidth, FAccentPaint.ContentWidth);
+  FAccentPaint.SetBounds(-FAccentScroll.HorzScrollBar.Position, 0,
+    GraphWidth, FDpiContext.Scale(GRAPH_HEIGHT));
 end;
 
 procedure TSerifVoicevoxDictionaryPage.SurfaceChange(Sender: TObject);
@@ -591,7 +767,7 @@ begin
           finally
             FUpdating := False;
           end;
-          SetStatus('読みとアクセントを修正し、「登録してセリフ試聴」で文中の読み方を確認できます。');
+          SetStatus('読みとアクセントを修正し、「登録・試聴」または「更新・試聴」で確認できます。');
         end
         else SetStatus(Worker.ErrorMessage);
     end
@@ -685,17 +861,18 @@ begin
   begin
     FTitle.Caption := '単語を登録';
     FSaveButton.Caption := '登録';
-    FWordPreviewButton.Caption := '登録してセリフ試聴';
-    FBackButton.Caption := '登録して読みへ戻る';
+    FWordPreviewButton.Caption := '登録・試聴';
+    FBackButton.Caption := '登録・戻る';
   end
   else
   begin
-    FTitle.Caption := '登録単語を編集';
+    FTitle.Caption := '単語を編集';
     FSaveButton.Caption := '更新';
-    FWordPreviewButton.Caption := '更新してセリフ試聴';
-    FBackButton.Caption := '更新して読みへ戻る';
+    FWordPreviewButton.Caption := '更新・試聴';
+    FBackButton.Caption := '更新・戻る';
   end;
   if FPreviewActive then FWordPreviewButton.Caption := '停止';
+  LayoutPages;
 end;
 
 procedure TSerifVoicevoxDictionaryPage.SaveWord(const PlayAfterSave, ReturnAfterSave: Boolean);
@@ -807,8 +984,8 @@ begin
   FListMode := False;
   FListPanel.Visible := False;
   FEditor.Visible := True;
+  ApplyDpi;
   UpdateState;
-  LayoutPages;
   if FSurface.Text = '' then
   begin
     if FSurface.CanFocus then FSurface.SetFocus;
@@ -822,9 +999,9 @@ begin
   FListMode := True;
   FEditor.Visible := False;
   FListPanel.Visible := True;
+  ApplyDpi;
   if not FLoaded then RefreshClick(nil);
   UpdateState;
-  LayoutPages;
   if FFilter.CanFocus then FFilter.SetFocus;
 end;
 
@@ -890,7 +1067,6 @@ begin
   FDeleteCancel.Visible := False;
   FDeleteButton.Caption := '削除';
   UpdateState;
-  LayoutPages;
 end;
 
 procedure TSerifVoicevoxDictionaryPage.EditClick(Sender: TObject);
