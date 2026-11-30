@@ -183,7 +183,12 @@ type
   PIXEL_RGBA = packed record
     R, G, B, A: Byte;
   end;
+  TPIXEL_RGBA = PIXEL_RGBA;
   PPIXEL_RGBA = ^PIXEL_RGBA;
+
+  TVERTEX_TEXTURE = record
+    X, Y, Z, U, V, Alpha: Single;
+  end;
 
   PID3D11Texture2D = Pointer;
 
@@ -208,6 +213,26 @@ type
     Param: POBJECT_IMAGE_PARAM;
     GetOutputImageParam: TFILTER_PROC_VIDEO_GET_OUTPUT_IMAGE_PARAM;
     GetImageObject: TFILTER_PROC_VIDEO_GET_IMAGE_OBJECT;
+    // SDK 順。3D描画にはこの末尾までを備えるホストが必要。
+    DrawImage: Pointer;
+    DrawPoly: function(VertexType: Integer; Vertices: Pointer;
+      VertexCount: Integer; Resource: LPCWSTR): Boolean; cdecl;
+    SetDefaultAnchor: procedure(Width, Height: Integer); cdecl;
+    SetBlendMode, SetMaterialShine, SetSamplerMode: Pointer;
+    SetCullingState: procedure(Enabled: Boolean); cdecl;
+    SetBillboardMode: Pointer;
+    CreateImageResource: procedure(Resource: LPCWSTR; Buffer: PPIXEL_RGBA;
+      Width, Height: Integer); cdecl;
+    GetImageResourceTexture2D, CopyImageResource, ClearImageResource,
+      DrawImageToResource, DrawPolyToResource, ExecPixelshaderFile,
+      ExecComputeshaderFile, GetBlendState, GetSamplerState,
+      ExecPixelshaderData, ExecComputeshaderData, GetImageResourceSize,
+      GetImageResourceData, SetImageResourceData, DeprecatedGetFont,
+      SetFilterItemDataSize: Pointer;
+    UserData: Pointer;
+    ReleaseImageResource: Pointer;
+    ExecEffect: function(Name: LPCWSTR; Params: Pointer; ParamCount: Integer;
+      Resource: LPCWSTR): Boolean; cdecl;
   end;
 
   PFILTER_PROC_AUDIO = ^TFILTER_PROC_AUDIO;
@@ -243,7 +268,9 @@ const
   FILTER_FLAG_FILTER = 8;
 
   OBJECT_FLAG_FILTER_OBJECT = 1;
+  OBJECT_FLAG_GROUP_TARGET = 2;
+  OBJECT_FLAG_CAMERA_TARGET = 4;
+  VERTEX_QUAD_TEXTURE = 7;
 
 implementation
 end.
-
