@@ -1,12 +1,26 @@
-unit HorizontalTrackBarControl;
+﻿unit HorizontalTrackBarControl;
 
-// Windows標準TRACKBARへ依存せず、任意の配色で描画できる汎用横型トラックバー。
+// Mine の暗色トラックバーと、任意の配色・刻みを指定できる横型コントロール。
 
 interface
 
-uses System.Classes, System.Types, Winapi.Messages, Vcl.Controls, Vcl.Graphics;
+uses System.Classes, System.Types, Winapi.Messages, Vcl.ComCtrls, Vcl.Controls, Vcl.Graphics;
 
 type
+  // Mine と同じ Windows 標準の TRACKBAR に暗色描画を適用する。
+  TDarkHorizontalTrackBar = class(TTrackBar)
+  private
+    FUseNativeWheel: Boolean;
+    procedure CNNotify(var Message: TWMNotify); message CN_NOTIFY;
+    procedure WMPaint(var Message: TWMPaint); message WM_PAINT;
+  public
+    constructor Create(AOwner: TComponent); override;
+    procedure DefaultHandler(var Message); override;
+    // False の場合は VCL と親フォームのホイール処理だけを使う。
+    property UseNativeWheel: Boolean read FUseNativeWheel write FUseNativeWheel;
+  end;
+
+  // 任意の配色、値の丸め、クリック位置への移動を持つ従来のコントロール。
   THorizontalTrackBarControl = class(TCustomControl)
   private
     FBackgroundColor: TColor;
@@ -103,7 +117,79 @@ type
 
 implementation
 
-uses System.Math, Winapi.Windows, HorizontalTrackBarRenderer;
+uses System.Math, Winapi.CommCtrl, Winapi.Windows, HorizontalTrackBarRenderer;
+
+constructor TDarkHorizontalTrackBar.Create(AOwner: TComponent);
+begin
+  inherited;
+  StyleElements := [];
+  TickStyle := tsNone;
+  ShowSelRange := False;
+  PositionToolTip := ptTop;
+  FUseNativeWheel := True;
+end;
+
+procedure TDarkHorizontalTrackBar.DefaultHandler(var Message);
+begin
+  if not FUseNativeWheel and (TMessage(Message).Msg = WM_MOUSEWHEEL) then
+    TMessage(Message).Result := 1
+  else
+    inherited;
+end;
+
+procedure TDarkHorizontalTrackBar.WMPaint(var Message: TWMPaint);
+begin
+  // 標準の青いバーが部分更新で残らないよう、毎回全体を描く。
+  if Message.DC = 0 then InvalidateRect(Handle, nil, False);
+  inherited;
+end;
+
+procedure TDarkHorizontalTrackBar.CNNotify(var Message: TWMNotify);
+var
+  Draw: PNMCustomDraw;
+  Surface: TCanvas;
+  Channel, Thumb: TRect;
+  State: THorizontalTrackBarRenderState;
+begin
+  if Message.NMHdr.code <> NM_CUSTOMDRAW then
+  begin
+    inherited;
+    Exit;
+  end;
+  Draw := PNMCustomDraw(Message.NMHdr);
+  if Draw.dwDrawStage <> CDDS_PREPAINT then
+  begin
+    inherited;
+    Exit;
+  end;
+  Message.Result := CDRF_SKIPDEFAULT;
+  if Draw.hdc = 0 then Exit;
+
+  SendMessage(Handle, TBM_GETCHANNELRECT, 0, LPARAM(@Channel));
+  SendMessage(Handle, TBM_GETTHUMBRECT, 0, LPARAM(@Thumb));
+  State := Default(THorizontalTrackBarRenderState);
+  State.BackgroundColor := HorizontalTrackBarBackground;
+  State.ChannelColor := HorizontalTrackBarChannel;
+  State.ClientRect := ClientRect;
+  State.DisabledColor := clGray;
+  State.Enabled := Enabled;
+  State.FillColor := HorizontalTrackBarAccent;
+  State.PPI := Font.PixelsPerInch;
+  State.ThumbBorderColor := HorizontalTrackBarAccent;
+  State.ThumbColor := HorizontalTrackBarAccent;
+  State.ThumbX := (Thumb.Left + Thumb.Right) div 2;
+  State.TrackRect := Channel;
+  State.TrackRect.Top := (Thumb.Top + Thumb.Bottom) div 2;
+
+  Surface := TCanvas.Create;
+  try
+    Surface.Handle := Draw.hdc;
+    DrawHorizontalTrackBar(Surface, State);
+  finally
+    Surface.Handle := 0;
+    Surface.Free;
+  end;
+end;
 
 function TrackScale(Value, PPI: Integer): Integer;
 begin
@@ -118,18 +204,18 @@ begin
   Cursor := crHandPoint;
   Height := 40;
   TabStop := True;
-  FBackgroundColor := TColor($001E1E1E);
-  FChannelColor := TColor($00505050);
+  FBackgroundColor := HorizontalTrackBarBackground;
+  FChannelColor := HorizontalTrackBarChannel;
   FDisabledColor := TColor($00808080);
-  FFillColor := TColor($00FF6666);
+  FFillColor := HorizontalTrackBarAccent;
   FFrequency := 10;
   FLargeChange := 10;
   FMaximum := 100;
   FMinimum := 0;
   FShowTicks := True;
   FSmallChange := 1;
-  FThumbBorderColor := TColor($00DCDCDC);
-  FThumbColor := TColor($003A3A3A);
+  FThumbBorderColor := HorizontalTrackBarAccent;
+  FThumbColor := HorizontalTrackBarAccent;
   FTickColor := TColor($00808080);
   FWheelChangesPosition := True;
 end;

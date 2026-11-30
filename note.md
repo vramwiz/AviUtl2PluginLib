@@ -6,6 +6,7 @@
 
 - [スマホ描画](Lib/Smartphone/note.md): 縦横の筐体、角丸画面、透過描画、AviUtl2 での3D描画。
 - [MP3 復号](Lib/MP3Decoder/note.md): ファイル・ストリームから PCM16 へ復号。
+- [横型トラックバー](Lib/HorizontalTrackBar/note.md) は Mine の暗色描画と標準の操作を利用できます。
 - [Windows IME](Lib/InputMethod/note.md): 編集操作中の開閉状態を一時退避・復元。
 - [HEX／RGB 色コード](Lib/ColorPicker/note.md): 文字列から VCL の色値に変換。
 - [フォント選択](Lib/FontPicker/note.md): 単体版と、本文・ルビを別々に編集する版。

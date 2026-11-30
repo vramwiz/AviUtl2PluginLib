@@ -6,6 +6,11 @@ uses
   System.Types,
   Vcl.Graphics;
 
+const
+  HorizontalTrackBarBackground = TColor($00262626);
+  HorizontalTrackBarChannel = TColor($00585858);
+  HorizontalTrackBarAccent = TColor($009BCF9B);
+
 type
   THorizontalTrackBarRenderState = record
     BackgroundColor: TColor;
@@ -46,22 +51,30 @@ procedure DrawHorizontalTrackBar(Canvas: TCanvas;
 var
   ActiveColor: TColor;
   ChannelRect, FocusRect, ThumbRect: TRect;
-  ChannelY, FrequencyValue, ThumbRadius, Tick, TickX: Integer;
+  ChannelY, LineHeight, FrequencyValue, Tick, TickX: Integer;
 begin
+  Canvas.Brush.Style := bsSolid;
   Canvas.Brush.Color := State.BackgroundColor;
   Canvas.FillRect(State.ClientRect);
+  Canvas.Pen.Style := psSolid;
+  Canvas.Pen.Width := 1;
   ChannelY := State.TrackRect.Top;
-  ChannelRect := Rect(State.TrackRect.Left, ChannelY - Scale(2, State.PPI),
-    State.TrackRect.Right, ChannelY + Scale(2, State.PPI) + 1);
+  LineHeight := Max(2, Scale(3, State.PPI));
+  ChannelRect := Rect(State.TrackRect.Left, ChannelY - LineHeight div 2,
+    State.TrackRect.Right, ChannelY + (LineHeight + 1) div 2);
   Canvas.Brush.Color := State.ChannelColor;
-  Canvas.Pen.Style := psClear;
-  Canvas.Rectangle(ChannelRect);
+  Canvas.Pen.Color := State.ChannelColor;
+  Canvas.RoundRect(ChannelRect, LineHeight, LineHeight);
 
   if State.Enabled then ActiveColor := State.FillColor
   else ActiveColor := State.DisabledColor;
-  Canvas.Brush.Color := ActiveColor;
-  Canvas.Rectangle(Rect(ChannelRect.Left, ChannelRect.Top, State.ThumbX,
-    ChannelRect.Bottom));
+  ChannelRect.Right := State.ThumbX;
+  if not ChannelRect.IsEmpty then
+  begin
+    Canvas.Brush.Color := ActiveColor;
+    Canvas.Pen.Color := ActiveColor;
+    Canvas.RoundRect(ChannelRect, LineHeight, LineHeight);
+  end;
 
   if State.ShowTicks then
   begin
@@ -83,11 +96,8 @@ begin
     end;
   end;
 
-  ThumbRadius := Scale(6, State.PPI);
-  ThumbRect := Rect(State.ThumbX - ThumbRadius, ChannelY - ThumbRadius,
-    State.ThumbX + ThumbRadius + 1, ChannelY + ThumbRadius + 1);
-  Canvas.Pen.Style := psSolid;
-  Canvas.Pen.Width := Max(Scale(2, State.PPI), 1);
+  ThumbRect := Rect(State.ThumbX - Scale(5, State.PPI), ChannelY - Scale(7, State.PPI),
+    State.ThumbX + Scale(5, State.PPI), ChannelY + Scale(7, State.PPI));
   if State.Enabled then
   begin
     Canvas.Brush.Color := State.ThumbColor;
@@ -95,11 +105,10 @@ begin
   end
   else
   begin
-    Canvas.Brush.Color := State.BackgroundColor;
+    Canvas.Brush.Color := State.DisabledColor;
     Canvas.Pen.Color := State.DisabledColor;
   end;
-  Canvas.Ellipse(ThumbRect);
-  Canvas.Pen.Width := 1;
+  Canvas.RoundRect(ThumbRect, LineHeight, LineHeight);
 
   if State.Focused and State.Enabled then
   begin
