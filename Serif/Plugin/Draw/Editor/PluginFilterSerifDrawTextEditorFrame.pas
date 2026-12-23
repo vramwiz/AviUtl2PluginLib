@@ -9,13 +9,13 @@ uses
   Vcl.Controls,
   Vcl.ExtCtrls,
   Vcl.Forms,
-  Vcl.StdCtrls;
+  PluginFilterSerifDrawSettingsTheme;
 
 type
   TFrameSerifDrawTextEditor = class(TFrame)
     ColorPanel: TPanel;
-    FontComboBox: TComboBox;
-    LayerComboBox: TComboBox;
+    FontComboBox: TSerifDrawDarkComboBox;
+    LayerComboBox: TSerifDrawDarkComboBox;
     PreviewHostPanel: TPanel;
     TopPanel: TPanel;
   end;

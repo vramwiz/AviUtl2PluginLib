@@ -80,6 +80,47 @@ begin
     'Invalid per-role outer outline colors must be rejected.');
 end;
 
+procedure CheckEmotionFillColors;
+var
+  Colors: TSerifDrawLayerColors;
+  Decoded: TSerifDrawSettings;
+  ErrorText: string;
+  Settings: TSerifDrawSettings;
+  Style: TSerifDrawLayerStyle;
+begin
+  Settings := TSerifDrawSettings.Default;
+  Colors := Default(TSerifDrawLayerColors);
+  Colors.RoleName := 'Role A';
+  Colors.FillColor := $FFDEADBF;
+  Colors.OutlineColor := $FF112233;
+  Settings.SetLayerColors(Colors);
+  Settings.SetEmotionFillColor(' Role A ', 'Soft / warm', $00123456);
+  Settings.SetEmotionFillColor('Role B', 'Soft / warm', $FF778899);
+  Settings.SetEmotionFillColor('Role A', 'Normal', $FF00FF00);
+  Require(TSerifDrawSettings.TryDecode(Settings.Encode, Decoded, ErrorText),
+    'Emotion colors failed to round-trip: ' + ErrorText);
+  Style := Decoded.ResolveStyle(99, 'ROLE A', 'soft / warm');
+  Require((Style.FillColor = $00123456) and (Style.OutlineColor = $FF112233),
+    'Emotion colors must override only the fill and preserve alpha.');
+  Style := Decoded.ResolveStyle(99, 'Role A', 'Unknown');
+  Require(Style.FillColor = Colors.FillColor, 'Unknown emotions must inherit the role color.');
+  Style := Decoded.ResolveStyle(99, 'Role B', 'Soft / warm');
+  Require(Style.FillColor = $FF778899, 'Emotion colors must be scoped to the role.');
+  Style := Decoded.ResolveRoleNameStyle(99, 'Role A');
+  Require(Style.FillColor = Decoded.RoleNameFillColor, 'Role name color must remain independent.');
+  Decoded := Settings;
+  Decoded.SetEmotionFillColor('Role A', 'Soft / warm', $FF123456);
+  Style := Settings.ResolveStyle(99, 'Role A', 'Soft / warm');
+  Require(Style.FillColor = $00123456, 'Editing a copy must preserve the source settings.');
+  Decoded.RemoveEmotionFillColor('Role A', 'Soft / warm');
+  Style := Decoded.ResolveStyle(99, 'Role A', 'Soft / warm');
+  Require(Style.FillColor = Colors.FillColor, 'Removing an emotion color must restore the role color.');
+  Style := Decoded.ResolveStyle(99, 'Role A', 'Normal');
+  Require(Style.FillColor = $FF00FF00, 'Removing one emotion must preserve other colors.');
+  Require(not TSerifDrawSettings.TryDecode('SD7;emotecolors=BAD', Decoded, ErrorText),
+    'Malformed emotion colors must not be accepted.');
+end;
+
 var
   Decoded: TSerifDrawSettings;
   ErrorText: string;
@@ -490,5 +531,6 @@ begin
   Require(Style.FillColor = Decoded.FillColor,
     'Removed role did not use the common color.');
   CheckTextDecoration;
+  CheckEmotionFillColors;
   Writeln('SerifDraw SD7 settings tests passed.');
 end.

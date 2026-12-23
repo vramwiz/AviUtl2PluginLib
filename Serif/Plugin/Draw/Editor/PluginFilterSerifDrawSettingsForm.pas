@@ -82,6 +82,9 @@ type
     FColorTarget: TSerifDrawColorTarget;
     FColorTargetToolbar: TFormattingToolbarButtons;
     FDecorationPresetComboBox: TComboBox;
+    FEmotionColorComboBox: TComboBox;
+    FEmotionColorTargets: TArray<string>;
+    FColorSnapshots: TArray<TSerifDrawSnapshot>;
     FDirect2DEnabled: Boolean;
     FDraggingPan: Boolean;
     FDraggingPreview: Boolean;
@@ -237,6 +240,11 @@ type
     procedure ApplyColorsToSelectedLayer(const AStyle: TSerifDrawLayerStyle);
     procedure LoadSelectedStyle;
     function SelectedTextStyle: TSerifDrawLayerStyle;
+    function SelectedColorStyle: TSerifDrawLayerStyle;
+    function SelectedEmotionColorTarget: string;
+    procedure ApplySelectedColorStyle(const AStyle: TSerifDrawLayerStyle; const AIsFillColor: Boolean);
+    procedure LoadEmotionColorTargets;
+    procedure EmotionColorTargetChange(Sender: TObject);
     procedure DecorationPresetChange(Sender: TObject);
     procedure ColorPresetChange(Sender: TObject);
     procedure ColorPresetSearchChange(Sender: TObject);
@@ -359,12 +367,6 @@ begin
   TopPanel.Font.Color := DARK_TEXT;
   ColorPanel.ParentBackground := False;
   ColorPanel.Color := DARK_PANEL;
-  FontComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FontComboBox.Font.Color := DARK_TEXT;
-  FontComboBox.StyleElements := FontComboBox.StyleElements - [seClient];
-  LayerComboBox.Color := DARK_PANEL;
-  LayerComboBox.Font.Color := DARK_TEXT;
-  LayerComboBox.StyleElements := LayerComboBox.StyleElements - [seClient];
   FFrameEditorFrame.ApplyDarkTheme;
   Enabled := True;
   if DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -423,14 +425,17 @@ const
 var
   Preset: TSerifDrawTextDecorationPreset;
 begin
-  FDecorationPresetComboBox := TComboBox.Create(Self);
+  FEmotionColorComboBox := TSerifDrawDarkComboBox.Create(Self);
+  FEmotionColorComboBox.Name := 'EmotionColorComboBox';
+  FEmotionColorComboBox.Parent := ColorPanel;
+  FEmotionColorComboBox.Hint := '配役の色、または感情別に上書きする本文色を選択';
+  FEmotionColorComboBox.ShowHint := True;
+  FEmotionColorComboBox.Visible := False;
+  FEmotionColorComboBox.OnChange := EmotionColorTargetChange;
+
+  FDecorationPresetComboBox := TSerifDrawDarkComboBox.Create(Self);
   FDecorationPresetComboBox.Name := 'DecorationPresetComboBox';
   FDecorationPresetComboBox.Parent := ColorPanel;
-  FDecorationPresetComboBox.Style := csDropDownList;
-  FDecorationPresetComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FDecorationPresetComboBox.Font.Color := SERIF_DRAW_TEXT_COLOR;
-  FDecorationPresetComboBox.StyleElements :=
-    FDecorationPresetComboBox.StyleElements - [seClient];
   FDecorationPresetComboBox.Hint :=
     'フチと影の形は共通設定に、色は選択中の配役に適用します';
   FDecorationPresetComboBox.ShowHint := True;
@@ -440,14 +445,9 @@ begin
   FDecorationPresetComboBox.ItemIndex := 0;
   FDecorationPresetComboBox.OnChange := DecorationPresetChange;
 
-  FColorPresetComboBox := TComboBox.Create(Self);
+  FColorPresetComboBox := TSerifDrawDarkComboBox.Create(Self);
   FColorPresetComboBox.Name := 'ColorPresetComboBox';
   FColorPresetComboBox.Parent := ColorPanel;
-  FColorPresetComboBox.Style := csOwnerDrawFixed;
-  FColorPresetComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FColorPresetComboBox.Font.Color := SERIF_DRAW_TEXT_COLOR;
-  FColorPresetComboBox.StyleElements :=
-    FColorPresetComboBox.StyleElements - [seClient];
   FColorPresetComboBox.Hint := '選択中の色項目に適用します';
   FColorPresetComboBox.ShowHint := True;
   FColorPresetComboBox.DropDownCount := 12;
@@ -527,7 +527,14 @@ begin
 
   if FColorPresetSearch <> nil then
   begin
-    FDecorationPresetComboBox.SetBounds(Margin, Margin,
+    SettingsBottom := Margin;
+    if FEmotionColorComboBox.Visible then
+    begin
+      FEmotionColorComboBox.SetBounds(Margin, SettingsBottom,
+        ColorPanel.ClientWidth - Margin * 2, FEmotionColorComboBox.Height);
+      Inc(SettingsBottom, FEmotionColorComboBox.Height + Gap);
+    end;
+    FDecorationPresetComboBox.SetBounds(Margin, SettingsBottom,
       ColorPanel.ClientWidth - Margin * 2, FDecorationPresetComboBox.Height);
     FColorPresetComboBox.ItemHeight := MulDiv(22, CurrentPPI, 96);
     FColorPresetComboBox.SetBounds(Margin,
@@ -1614,6 +1621,7 @@ begin
   end;
   FSelectedSnapshotIndex := NewIndex;
   FPreviewSelected := FSelectedSnapshotIndex >= 0;
+  FEmotionColorComboBox.ItemIndex := 0;
   LoadSelectedStyle;
   if (FSelectedSnapshotIndex >= 0) and
     (FSelectedSnapshotIndex < Length(FSnapshots)) then
@@ -1671,7 +1679,10 @@ var
   Color: TColor;
   Style: TSerifDrawLayerStyle;
 begin
-  Style := SelectedTextStyle;
+  if FColorTarget = sctText then
+    Style := SelectedColorStyle
+  else
+    Style := SelectedTextStyle;
   Argb := Style.FillColor;
   case FColorTarget of
     sctText: Argb := Style.FillColor;
@@ -1695,7 +1706,7 @@ begin
     sctShadow: Style.ShadowColor := Argb;
     sctBlur: Style.BlurColor := Argb;
   end;
-  ApplyColorsToSelectedLayer(Style);
+  ApplySelectedColorStyle(Style, FColorTarget = sctText);
   UpdateToolbarColorAccents;
   RenderSelectedPreview(False);
 end;
@@ -1726,6 +1737,108 @@ begin
       FSnapshots[FSelectedSnapshotIndex].Chara)
   else
     Result := EditingTextStyle(-1);
+end;
+
+function TFormSerifDrawSettings.SelectedEmotionColorTarget: string;
+var
+  Index: Integer;
+begin
+  Result := '';
+  if not FEmotionColorComboBox.Visible or IsRoleNameEditorActive or IsFrameEditorActive or
+    (FSelectedSnapshotIndex < 0) or (FSelectedSnapshotIndex >= Length(FSnapshots)) then
+    Exit;
+  Index := FEmotionColorComboBox.ItemIndex - 1;
+  if (Index >= 0) and (Index < Length(FEmotionColorTargets)) then
+    Result := FEmotionColorTargets[Index];
+end;
+
+function TFormSerifDrawSettings.SelectedColorStyle: TSerifDrawLayerStyle;
+var
+  Color: Cardinal;
+  Emotion: string;
+begin
+  Result := SelectedTextStyle;
+  Emotion := SelectedEmotionColorTarget;
+  if (Emotion <> '') and FSettings.TryGetEmotionFillColor(
+    FSnapshots[FSelectedSnapshotIndex].Chara, Emotion, Color) then
+    Result.FillColor := Color;
+end;
+
+procedure TFormSerifDrawSettings.ApplySelectedColorStyle(
+  const AStyle: TSerifDrawLayerStyle; const AIsFillColor: Boolean);
+var
+  Emotion: string;
+begin
+  Emotion := SelectedEmotionColorTarget;
+  if AIsFillColor and (Emotion <> '') then
+    FSettings.SetEmotionFillColor(FSnapshots[FSelectedSnapshotIndex].Chara,
+      Emotion, AStyle.FillColor)
+  else
+    ApplyColorsToSelectedLayer(AStyle);
+end;
+
+procedure TFormSerifDrawSettings.LoadEmotionColorTargets;
+var
+  Entry: TSerifDrawEmotionFillColor;
+  PreviousEmotion: string;
+  RoleKey: string;
+  SelectedIndex: Integer;
+  Snapshot: TSerifDrawSnapshot;
+
+  procedure AddTarget(const AEmotion: string);
+  var
+    EmotionKey: string;
+    ExistingTarget: string;
+  begin
+    EmotionKey := SerifDrawRoleNameKey(AEmotion);
+    if EmotionKey = '' then
+      Exit;
+    for ExistingTarget in FEmotionColorTargets do
+      if ExistingTarget = EmotionKey then
+        Exit;
+    SetLength(FEmotionColorTargets, Length(FEmotionColorTargets) + 1);
+    FEmotionColorTargets[High(FEmotionColorTargets)] := EmotionKey;
+    FEmotionColorComboBox.Items.Add('感情：' + Trim(AEmotion));
+    if EmotionKey = PreviousEmotion then
+      SelectedIndex := FEmotionColorComboBox.Items.Count - 1;
+  end;
+
+begin
+  PreviousEmotion := SelectedEmotionColorTarget;
+  FEmotionColorTargets := nil;
+  RoleKey := '';
+  if not IsRoleNameEditorActive and not IsFrameEditorActive and
+    (FSelectedSnapshotIndex >= 0) and (FSelectedSnapshotIndex < Length(FSnapshots)) then
+    RoleKey := SerifDrawRoleNameKey(FSnapshots[FSelectedSnapshotIndex].Chara);
+  SelectedIndex := 0;
+  FEmotionColorComboBox.Items.BeginUpdate;
+  try
+    FEmotionColorComboBox.Items.Clear;
+    FEmotionColorComboBox.Items.Add('配役の色');
+    if RoleKey <> '' then
+    begin
+      for Snapshot in FColorSnapshots do
+        if SerifDrawRoleNameKey(Snapshot.Chara) = RoleKey then
+          AddTarget(Snapshot.Emote);
+      for Entry in FSettings.EmotionFillColors do
+        if Entry.RoleName = RoleKey then
+          AddTarget(Entry.Emotion);
+    end;
+    FEmotionColorComboBox.ItemIndex := SelectedIndex;
+  finally
+    FEmotionColorComboBox.Items.EndUpdate;
+  end;
+  FEmotionColorComboBox.Visible := Length(FEmotionColorTargets) > 0;
+  LayoutDpiControls;
+end;
+
+procedure TFormSerifDrawSettings.EmotionColorTargetChange(Sender: TObject);
+begin
+  if FUpdatingControls then
+    Exit;
+  ColorTargetExecute(Sender, FToolbarFillColor);
+  UpdateToolbarColorAccents;
+  RenderSelectedPreview(False);
 end;
 
 procedure TFormSerifDrawSettings.DecorationPresetChange(Sender: TObject);
@@ -1865,6 +1978,7 @@ var
 begin
   FUpdatingControls := True;
   try
+    LoadEmotionColorTargets;
     Style := SelectedTextStyle;
     FontIndex := FontComboBox.Items.IndexOf(Style.FontName);
     if (FontIndex < 0) and
@@ -3334,7 +3448,7 @@ begin
   // 表示中の背景倍率で描画し、ドラッグ開始・終了時に解像度を
   // 切り替えない。倍率変更による見かけ上の拡大を防ぐ。
   Snapshot := FSnapshots[FSelectedSnapshotIndex];
-  Style := EditingTextStyle(Snapshot.Layer);
+  Style := SelectedColorStyle;
   Request := TTextRenderRequest.Default;
   if IsRoleNameEditorActive then
   begin
@@ -3368,7 +3482,8 @@ begin
     begin
       if IsRoleNameEditorActive then
       begin
-        Style := FSettings.ResolveStyle(Snapshot.Layer, Snapshot.Chara);
+        Style := FSettings.ResolveStyle(Snapshot.Layer, Snapshot.Chara,
+          Snapshot.Emote);
         Request.Text := Snapshot.Serif;
         Request.Alignment := TTextRenderAlignment(FSettings.Alignment);
       end
@@ -3417,11 +3532,10 @@ var
 begin
   if FUpdatingControls or (Sender <> FOpacityTrack) then
     Exit;
-  if (FSelectedSnapshotIndex >= 0) and
-    (FSelectedSnapshotIndex < Length(FSnapshots)) then
-    Style := EditingTextStyle(FSnapshots[FSelectedSnapshotIndex].Layer)
+  if FOpacityTarget = sotText then
+    Style := SelectedColorStyle
   else
-    Style := EditingTextStyle(-1);
+    Style := SelectedTextStyle;
   Alpha := Cardinal(FOpacityTrack.Alpha) shl 24;
   case FOpacityTarget of
     sotText:
@@ -3438,7 +3552,8 @@ begin
     sotBlur:
       Style.BlurColor := (Style.BlurColor and $00FFFFFF) or Alpha;
   end;
-  ApplyColorsToSelectedLayer(Style);
+  ApplySelectedColorStyle(Style, FOpacityTarget = sotText);
+  UpdateResetSelectedColorButton;
   RenderSelectedPreview(False);
 end;
 
@@ -3453,11 +3568,7 @@ begin
   WasUpdating := FUpdatingControls;
   FUpdatingControls := True;
   try
-    if (FSelectedSnapshotIndex >= 0) and
-      (FSelectedSnapshotIndex < Length(FSnapshots)) then
-      Style := EditingTextStyle(FSnapshots[FSelectedSnapshotIndex].Layer)
-    else
-      Style := EditingTextStyle(-1);
+    Style := SelectedColorStyle;
     Alpha := 255;
     case FOpacityTarget of
       sotText: Alpha := Byte(Style.FillColor shr 24);
@@ -3505,6 +3616,7 @@ procedure TFormSerifDrawSettings.FormattingToolbarExecute(Sender: TObject;
   Button: TFormattingToolbarButton);
 var
   DefaultSettings: TSerifDrawSettings;
+  Emotion: string;
   PopupPoint: TPoint;
   Style: TSerifDrawLayerStyle;
 begin
@@ -3518,7 +3630,10 @@ begin
   end;
   if Button.Tag = 12 then
   begin
-    if IsRoleNameEditorActive then
+    Emotion := SelectedEmotionColorTarget;
+    if Emotion <> '' then
+      FSettings.RemoveEmotionFillColor(FSnapshots[FSelectedSnapshotIndex].Chara, Emotion)
+    else if IsRoleNameEditorActive then
     begin
       if (FSelectedSnapshotIndex >= 0) and
         (FSelectedSnapshotIndex < Length(FSnapshots)) then
@@ -3558,11 +3673,7 @@ var
   Argb: Cardinal;
   Style: TSerifDrawLayerStyle;
 begin
-  if (FSelectedSnapshotIndex >= 0) and
-    (FSelectedSnapshotIndex < Length(FSnapshots)) then
-    Style := EditingTextStyle(FSnapshots[FSelectedSnapshotIndex].Layer)
-  else
-    Style := EditingTextStyle(-1);
+  Style := SelectedColorStyle;
   Argb := Style.FillColor;
   case FColorTarget of
     sctText: Argb := Style.FillColor;
@@ -3618,11 +3729,7 @@ var
   Color: TColor;
   Style: TSerifDrawLayerStyle;
 begin
-  if (FSelectedSnapshotIndex >= 0) and
-    (FSelectedSnapshotIndex < Length(FSnapshots)) then
-    Style := EditingTextStyle(FSnapshots[FSelectedSnapshotIndex].Layer)
-  else
-    Style := EditingTextStyle(-1);
+  Style := SelectedColorStyle;
   Color := RGB((Style.FillColor shr 16) and $FF,
     (Style.FillColor shr 8) and $FF, Style.FillColor and $FF);
   if FToolbarFillColor <> nil then
@@ -3649,11 +3756,25 @@ end;
 
 procedure TFormSerifDrawSettings.UpdateResetSelectedColorButton;
 var
+  Color: Cardinal;
+  Emotion: string;
   HasOverride: Boolean;
   Layer: Integer;
 begin
   if FToolbarResetSelectedColor = nil then
     Exit;
+  Emotion := SelectedEmotionColorTarget;
+  if Emotion <> '' then
+  begin
+    HasOverride := FSettings.TryGetEmotionFillColor(
+      FSnapshots[FSelectedSnapshotIndex].Chara, Emotion, Color);
+    FToolbarResetSelectedColor.Enabled := HasOverride;
+    if HasOverride then
+      FToolbarResetSelectedColor.Hint := '感情別の本文色を解除して配役の色を使用'
+    else
+      FToolbarResetSelectedColor.Hint := 'この感情は配役の色を使用中';
+    Exit;
+  end;
   Layer := -1;
   if (FSelectedSnapshotIndex >= 0) and
     (FSelectedSnapshotIndex < Length(FSnapshots)) then
@@ -3776,6 +3897,7 @@ var
   RoleName: string;
 begin
   StoreFrameEditorTarget;
+  FColorSnapshots := ASnapshots;
   SetLength(FSnapshots, 0);
   for I := 0 to High(ASnapshots) do
   begin
@@ -3824,6 +3946,7 @@ begin
     FSelectedSnapshotIndex := -1;
     FPreviewSelected := False;
   end;
+  FEmotionColorComboBox.ItemIndex := 0;
   FFrameEditorFrame.SetLayerSelectorItems(LayerComboBox.Items,
     LayerComboBox.ItemIndex);
   LoadFrameEditorTarget(FFrameEditorFrame.FrameKind,

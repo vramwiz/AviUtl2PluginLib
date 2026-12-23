@@ -22,7 +22,7 @@ object FrameSerifDrawTextEditor: TFrameSerifDrawTextEditor
     Align = alTop
     BevelOuter = bvNone
     TabOrder = 1
-    object FontComboBox: TComboBox
+    object FontComboBox: TSerifDrawDarkComboBox
       Left = 416
       Top = 8
       Width = 180
@@ -33,7 +33,7 @@ object FrameSerifDrawTextEditor: TFrameSerifDrawTextEditor
       Sorted = True
       TabOrder = 0
     end
-    object LayerComboBox: TComboBox
+    object LayerComboBox: TSerifDrawDarkComboBox
       Left = 8
       Top = 8
       Width = 402

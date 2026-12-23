@@ -16,7 +16,8 @@ uses
   Vcl.StdCtrls,
   FormattingToolbarButtons,
   PluginFilterSerifDrawCommonFrameEditorFrame,
-  PluginFilterSerifDrawSettings;
+  PluginFilterSerifDrawSettings,
+  PluginFilterSerifDrawSettingsTheme;
 
 type
   // 配置プリセット番号を設定フォームへ通知するイベント。
@@ -40,18 +41,18 @@ type
 
   TFrameSerifDrawFrameEditor = class(TFrame)
     CommonSettingsHostPanel: TPanel;
-    FrameAccentSourceComboBox: TComboBox;
-    FrameColorPresetComboBox: TComboBox;
-    FrameFillModeComboBox: TComboBox;
+    FrameAccentSourceComboBox: TSerifDrawDarkComboBox;
+    FrameColorPresetComboBox: TSerifDrawDarkComboBox;
+    FrameFillModeComboBox: TSerifDrawDarkComboBox;
     FrameGradientStrengthLabel: TLabel;
     FrameGradientStrengthTrackBar: TTrackBar;
-    FrameKindComboBox: TComboBox;
-    FrameLayerComboBox: TComboBox;
-    FrameLayeringComboBox: TComboBox;
-    FrameLayoutPresetComboBox: TComboBox;
-    FrameShapeComboBox: TComboBox;
-    FrameOutlineStyleComboBox: TComboBox;
-    FramePresetComboBox: TComboBox;
+    FrameKindComboBox: TSerifDrawDarkComboBox;
+    FrameLayerComboBox: TSerifDrawDarkComboBox;
+    FrameLayeringComboBox: TSerifDrawDarkComboBox;
+    FrameLayoutPresetComboBox: TSerifDrawDarkComboBox;
+    FrameShapeComboBox: TSerifDrawDarkComboBox;
+    FrameOutlineStyleComboBox: TSerifDrawDarkComboBox;
+    FramePresetComboBox: TSerifDrawDarkComboBox;
     PreviewHostPanel: TPanel;
     TypePanel: TPanel;
     procedure FrameKindComboBoxChange(Sender: TObject);
@@ -224,7 +225,6 @@ uses
   System.Math,
   System.SysUtils,
   PluginFilterSerifDrawLegacyPalette,
-  PluginFilterSerifDrawSettingsTheme,
   Winapi.Windows;
 
 {$R *.dfm}
@@ -276,43 +276,7 @@ begin
   TypePanel.ParentBackground := False;
   TypePanel.Color := DARK_PANEL;
   TypePanel.Font.Color := DARK_TEXT;
-  FrameKindComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FrameKindComboBox.Font.Color := DARK_TEXT;
-  FrameKindComboBox.StyleElements :=
-    FrameKindComboBox.StyleElements - [seClient];
-  FrameShapeComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FrameShapeComboBox.Font.Color := DARK_TEXT;
-  FrameShapeComboBox.StyleElements :=
-    FrameShapeComboBox.StyleElements - [seClient];
-  FrameOutlineStyleComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FrameOutlineStyleComboBox.Font.Color := DARK_TEXT;
-  FrameOutlineStyleComboBox.StyleElements :=
-    FrameOutlineStyleComboBox.StyleElements - [seClient];
-  FrameLayerComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FrameLayerComboBox.Font.Color := DARK_TEXT;
-  FrameLayerComboBox.StyleElements :=
-    FrameLayerComboBox.StyleElements - [seClient];
-  FramePresetComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FramePresetComboBox.Font.Color := DARK_TEXT;
-  FramePresetComboBox.StyleElements :=
-    FramePresetComboBox.StyleElements - [seClient];
-  FrameAccentSourceComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FrameAccentSourceComboBox.Font.Color := DARK_TEXT;
-  FrameAccentSourceComboBox.StyleElements :=
-    FrameAccentSourceComboBox.StyleElements - [seClient];
-  FrameColorPresetComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FrameColorPresetComboBox.Font.Color := DARK_TEXT;
-  FrameColorPresetComboBox.StyleElements :=
-    FrameColorPresetComboBox.StyleElements - [seClient];
-  FrameFillModeComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FrameFillModeComboBox.Font.Color := DARK_TEXT;
-  FrameFillModeComboBox.StyleElements :=
-    FrameFillModeComboBox.StyleElements - [seClient];
   FrameGradientStrengthLabel.Font.Color := DARK_TEXT;
-  FrameLayoutPresetComboBox.Color := SERIF_DRAW_CONTROL_COLOR;
-  FrameLayoutPresetComboBox.Font.Color := DARK_TEXT;
-  FrameLayoutPresetComboBox.StyleElements :=
-    FrameLayoutPresetComboBox.StyleElements - [seClient];
   if FStyleToolbar <> nil then
     FStyleToolbar.Color := DARK_PANEL;
   CommonSettingsHostPanel.ParentBackground := False;

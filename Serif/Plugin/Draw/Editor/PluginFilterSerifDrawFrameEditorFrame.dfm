@@ -22,7 +22,7 @@
     Align = alTop
     BevelOuter = bvNone
     TabOrder = 1
-    object FrameKindComboBox: TComboBox
+    object FrameKindComboBox: TSerifDrawDarkComboBox
       Left = 8
       Top = 8
       Width = 112
@@ -33,7 +33,7 @@
       OnChange = FrameKindComboBoxChange
       OnDrawItem = FrameKindComboBoxDrawItem
     end
-    object FrameShapeComboBox: TComboBox
+    object FrameShapeComboBox: TSerifDrawDarkComboBox
       Left = 126
       Top = 8
       Width = 104
@@ -44,7 +44,7 @@
       OnChange = FrameShapeComboBoxChange
       OnDrawItem = FrameKindComboBoxDrawItem
     end
-    object FrameLayerComboBox: TComboBox
+    object FrameLayerComboBox: TSerifDrawDarkComboBox
       Left = 236
       Top = 8
       Width = 390
@@ -56,7 +56,7 @@
       OnChange = FrameLayerComboBoxChange
       OnDrawItem = FrameKindComboBoxDrawItem
     end
-    object FrameOutlineStyleComboBox: TComboBox
+    object FrameOutlineStyleComboBox: TSerifDrawDarkComboBox
       Left = 236
       Top = 8
       Width = 88
@@ -67,7 +67,7 @@
       OnChange = FrameOutlineStyleComboBoxChange
       OnDrawItem = FrameKindComboBoxDrawItem
     end
-    object FrameLayeringComboBox: TComboBox
+    object FrameLayeringComboBox: TSerifDrawDarkComboBox
       Left = 236
       Top = 8
       Width = 96
@@ -78,7 +78,7 @@
       OnChange = FrameLayeringComboBoxChange
       OnDrawItem = FrameKindComboBoxDrawItem
     end
-    object FramePresetComboBox: TComboBox
+    object FramePresetComboBox: TSerifDrawDarkComboBox
       Left = 236
       Top = 8
       Width = 112
@@ -89,7 +89,7 @@
       OnChange = FramePresetComboBoxChange
       OnDrawItem = FrameKindComboBoxDrawItem
     end
-    object FrameAccentSourceComboBox: TComboBox
+    object FrameAccentSourceComboBox: TSerifDrawDarkComboBox
       Left = 236
       Top = 8
       Width = 80
@@ -100,7 +100,7 @@
       OnChange = FrameAccentSourceComboBoxChange
       OnDrawItem = FrameKindComboBoxDrawItem
     end
-    object FrameLayoutPresetComboBox: TComboBox
+    object FrameLayoutPresetComboBox: TSerifDrawDarkComboBox
       Left = 236
       Top = 8
       Width = 112
@@ -111,7 +111,7 @@
       OnChange = FrameLayoutPresetComboBoxChange
       OnDrawItem = FrameKindComboBoxDrawItem
     end
-    object FrameColorPresetComboBox: TComboBox
+    object FrameColorPresetComboBox: TSerifDrawDarkComboBox
       Left = 236
       Top = 8
       Width = 112
@@ -122,7 +122,7 @@
       OnChange = FrameColorPresetComboBoxChange
       OnDrawItem = FrameKindComboBoxDrawItem
     end
-    object FrameFillModeComboBox: TComboBox
+    object FrameFillModeComboBox: TSerifDrawDarkComboBox
       Left = 464
       Top = 39
       Width = 104

@@ -250,7 +250,8 @@ begin
     FloatToStr(AParameters.SyncValue2) + ':' + FloatToStr(AParameters.SyncValue3) + ':' +
     IntToStr(Length(ASnapshot.Serif)) + ':' +
     ASnapshot.Serif + ':' + IntToStr(Length(ASnapshot.Chara)) + ':' +
-    ASnapshot.Chara;
+    ASnapshot.Chara + ':' + IntToStr(Length(ASnapshot.Emote)) + ':' +
+    ASnapshot.Emote;
 end;
 
 function TSerifSkiaRender.BuildSignature(
@@ -275,7 +276,8 @@ begin
     Result := Result + IntToStr(Snapshot.Layer) + ':' +
       IntToStr(Length(Snapshot.SourceObjectID)) + ':' + Snapshot.SourceObjectID +
       ':' + IntToStr(Length(Snapshot.Serif)) + ':' + Snapshot.Serif + ':' +
-      IntToStr(Length(Snapshot.Chara)) + ':' + Snapshot.Chara;
+      IntToStr(Length(Snapshot.Chara)) + ':' + Snapshot.Chara + ':' +
+      IntToStr(Length(Snapshot.Emote)) + ':' + Snapshot.Emote;
     if AParameters.SyncKind = SERIF_ANIMATION_SYNC_SPEECH_COLOR then
       Result := Result + ':' + BoolToStr(Snapshot.SpeechActive, True) + ':' +
         BoolToStr(Snapshot.HoldSpeechSync, True) + ':' +
@@ -651,7 +653,7 @@ begin
         (CacheEntry.Signature <> CacheSignature) then
       begin
         Style := ASettings.ResolveStyle(ASnapshots[I].Layer,
-          ASnapshots[I].Chara);
+          ASnapshots[I].Chara, ASnapshots[I].Emote);
         Request := TTextRenderRequest.Default;
         Request.Text := ASnapshots[I].Serif;
         Request.CaptureTextUnits := AParameters.SyncKind in

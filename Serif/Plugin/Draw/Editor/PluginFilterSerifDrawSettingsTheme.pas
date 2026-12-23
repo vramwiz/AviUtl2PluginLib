@@ -3,7 +3,12 @@ unit PluginFilterSerifDrawSettingsTheme;
 interface
 
 uses
+  System.Classes,
+  System.Types,
+  Vcl.Controls,
   Vcl.Graphics,
+  Vcl.StdCtrls,
+  Winapi.Messages,
   FormattingToolbarButtons;
 
 const
@@ -22,10 +27,152 @@ const
   SERIF_DRAW_ICON_STATE_BORDER_COLOR = TColor($00E0A060);
   SERIF_DRAW_ICON_SELECTED_GLYPH_COLOR = TColor($00FFD8A0);
 
+type
+  // ネイティブの選択操作と項目描画を使い、閉じたコンボの枠と矢印も暗色にする。
+  TSerifDrawDarkComboBox = class(TComboBox)
+  private
+    procedure WMPaint(var Message: TWMPaint); message WM_PAINT;
+  protected
+    procedure CreateParams(var Params: TCreateParams); override;
+    procedure CreateWnd; override;
+    procedure DrawItem(Index: Integer; Rect: TRect; State: TOwnerDrawState); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+  end;
+
 procedure ApplySerifDrawToolbarTheme(
   const Toolbar: TFormattingToolbarButtons);
 
 implementation
+
+uses
+  Winapi.UxTheme,
+  Winapi.Windows;
+
+const
+  COMBO_BORDER_COLOR = TColor($00606060);
+  COMBO_DISABLED_TEXT_COLOR = TColor($00888888);
+
+constructor TSerifDrawDarkComboBox.Create(AOwner: TComponent);
+begin
+  inherited;
+  Style := csOwnerDrawFixed;
+  StyleElements := [];
+  Color := SERIF_DRAW_CONTROL_COLOR;
+  Font.Color := SERIF_DRAW_TEXT_COLOR;
+end;
+
+procedure TSerifDrawDarkComboBox.CreateParams(var Params: TCreateParams);
+begin
+  inherited;
+  Params.Style := Params.Style and not WS_BORDER;
+  Params.ExStyle := Params.ExStyle and not WS_EX_CLIENTEDGE;
+end;
+
+procedure TSerifDrawDarkComboBox.CreateWnd;
+var
+  Info: TComboBoxInfo;
+begin
+  inherited;
+  SetWindowTheme(Handle, 'DarkMode_CFD', nil);
+  Info.cbSize := SizeOf(Info);
+  if GetComboBoxInfo(Handle, Info) and (Info.hwndList <> 0) then
+    SetWindowTheme(Info.hwndList, 'DarkMode_Explorer', nil);
+end;
+
+procedure TSerifDrawDarkComboBox.DrawItem(
+  Index: Integer; Rect: TRect; State: TOwnerDrawState);
+begin
+  if Assigned(OnDrawItem) then
+  begin
+    inherited;
+    Exit;
+  end;
+
+  Canvas.Brush.Style := bsSolid;
+  if odSelected in State then
+    Canvas.Brush.Color := SERIF_DRAW_ICON_HOVER_COLOR
+  else
+    Canvas.Brush.Color := Color;
+  Canvas.FillRect(Rect);
+
+  if (Index < 0) or (Index >= Items.Count) then
+    Exit;
+  Canvas.Font.Color := Font.Color;
+  if not Enabled or (odDisabled in State) then
+    Canvas.Font.Color := COMBO_DISABLED_TEXT_COLOR;
+  Inc(Rect.Left, MulDiv(5, CurrentPPI, 96));
+  Canvas.Brush.Style := bsClear;
+  try
+    Winapi.Windows.DrawText(Canvas.Handle, PChar(Items[Index]), -1, Rect,
+      DT_SINGLELINE or DT_VCENTER or DT_END_ELLIPSIS or DT_NOPREFIX);
+  finally
+    Canvas.Brush.Style := bsSolid;
+  end;
+end;
+
+procedure TSerifDrawDarkComboBox.WMPaint(var Message: TWMPaint);
+var
+  ArrowHalfWidth, ArrowHalfHeight: Integer;
+  Bounds, TextRect: TRect;
+  ButtonLeft, CenterX, CenterY: Integer;
+  DC: HDC;
+  Info: TComboBoxInfo;
+  SavedDC: Integer;
+begin
+  inherited;
+  DC := Message.DC;
+  if DC = 0 then
+    DC := GetDC(Handle);
+  if DC = 0 then
+    Exit;
+  SavedDC := SaveDC(DC);
+  try
+    Canvas.Handle := DC;
+    Bounds := ClientRect;
+    Info.cbSize := SizeOf(Info);
+    if GetComboBoxInfo(Handle, Info) then
+      ButtonLeft := Info.rcButton.Left
+    else
+      ButtonLeft := Bounds.Right - MulDiv(18, CurrentPPI, 96);
+
+    Canvas.Brush.Style := bsSolid;
+    Canvas.Brush.Color := Color;
+    Canvas.FillRect(Bounds);
+    Canvas.Font.Assign(Font);
+    TextRect := Bounds;
+    InflateRect(TextRect, -1, -1);
+    TextRect.Right := ButtonLeft;
+    if TextRect.Right > TextRect.Left then
+      DrawItem(ItemIndex, TextRect, [odComboBoxEdit]);
+
+    Canvas.Pen.Style := psSolid;
+    if Enabled then
+      Canvas.Pen.Color := Font.Color
+    else
+      Canvas.Pen.Color := COMBO_DISABLED_TEXT_COLOR;
+    CenterX := (ButtonLeft + Bounds.Right) div 2;
+    CenterY := Bounds.Height div 2;
+    ArrowHalfWidth := MulDiv(4, CurrentPPI, 96);
+    ArrowHalfHeight := MulDiv(2, CurrentPPI, 96);
+    Canvas.Polyline([Point(CenterX - ArrowHalfWidth, CenterY - ArrowHalfHeight),
+      Point(CenterX, CenterY + ArrowHalfHeight),
+      Point(CenterX + ArrowHalfWidth, CenterY - ArrowHalfHeight)]);
+
+    Canvas.Brush.Style := bsClear;
+    if Focused then
+      Canvas.Pen.Color := SERIF_DRAW_ICON_STATE_BORDER_COLOR
+    else
+      Canvas.Pen.Color := COMBO_BORDER_COLOR;
+    Canvas.Rectangle(Bounds);
+  finally
+    Canvas.Handle := 0;
+    if SavedDC <> 0 then
+      RestoreDC(DC, SavedDC);
+    if Message.DC = 0 then
+      ReleaseDC(Handle, DC);
+  end;
+end;
 
 procedure ApplySerifDrawToolbarTheme(
   const Toolbar: TFormattingToolbarButtons);
@@ -40,5 +187,11 @@ begin
   Toolbar.PressedColor := SERIF_DRAW_ICON_PRESSED_COLOR;
   Toolbar.StateBorderColor := SERIF_DRAW_ICON_STATE_BORDER_COLOR;
 end;
+
+initialization
+  System.Classes.RegisterClass(TSerifDrawDarkComboBox);
+
+finalization
+  System.Classes.UnRegisterClass(TSerifDrawDarkComboBox);
 
 end.

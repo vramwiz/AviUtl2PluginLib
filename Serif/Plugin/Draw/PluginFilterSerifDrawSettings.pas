@@ -61,6 +61,12 @@ type
     ShadowColor: Cardinal;
   end;
 
+  TSerifDrawEmotionFillColor = record
+    RoleName: string;
+    Emotion: string;
+    FillColor: Cardinal;
+  end;
+
   // 描画時に共通値と配役色を合成した一時的なスタイル。
   TSerifDrawLayerStyle = record
     // 文字の縁・影の装飾量は文字サイズ比（%）、配置と文字間隔はpx。
@@ -191,6 +197,8 @@ type
     // キャラ別枠と文字色は配役名をキーにした共通値との差分だけを保持する。
     LayerFrames: TArray<TSerifDrawFrameStyle>;
     LayerColors: TArray<TSerifDrawLayerColors>;
+    // 配役と感情の両方が一致する本文の文字色。未登録時は配役色を継承する。
+    EmotionFillColors: TArray<TSerifDrawEmotionFillColor>;
     LetterSpacing: Double;
     LineSpacing: Double;
     OutlineColor: Cardinal;
@@ -248,9 +256,14 @@ type
     procedure RemoveLayerFrameStyle(const ARoleName: string);
     // 指定配役の文字色差分を削除する。
     procedure RemoveLayerColors(const ARoleName: string);
-    // 共通文字設定へ指定配役の色差分を合成する。
+    // 共通・配役の色を解決し、感情別指定があれば本文の文字色を更新する。
     function ResolveStyle(const ALayer: Integer;
-      const ARoleName: string): TSerifDrawLayerStyle;
+      const ARoleName: string; const AEmotion: string = ''): TSerifDrawLayerStyle;
+    // 感情別の本文色が明示的に登録されている場合にだけTrueを返す。
+    function TryGetEmotionFillColor(const ARoleName, AEmotion: string; out AColor: Cardinal): Boolean;
+    // 指定した配役・感情の本文色を設定または解除する。
+    procedure SetEmotionFillColor(const ARoleName, AEmotion: string; const AColor: Cardinal);
+    procedure RemoveEmotionFillColor(const ARoleName, AEmotion: string);
     // 配役名専用の文字装飾を描画・編集用スタイルへまとめる。
     function ResolveRoleNameStyle(const ALayer: Integer;
       const ARoleName: string): TSerifDrawLayerStyle;
@@ -512,6 +525,17 @@ begin
   finally
     Fields.Free;
   end;
+end;
+
+function FindEmotionFillColor(const AColors: TArray<TSerifDrawEmotionFillColor>;
+  const ARoleName, AEmotion: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(AColors) do
+    if (AColors[I].RoleName = ARoleName) and (AColors[I].Emotion = AEmotion) then
+      Exit(I);
+  Result := -1;
 end;
 
 function TryParseFrameStyle(const AText: string;
@@ -927,6 +951,8 @@ end;
 
 function TSerifDrawSettings.Encode: string;
 var
+  EmotionColor: TSerifDrawEmotionFillColor;
+  EmotionSeparator: string;
   FS: TFormatSettings;
   I: Integer;
 begin
@@ -1073,12 +1099,21 @@ begin
   // 旧版も配役色を読めるよう、外フチ色は独立した追加項目に保存する。
   Result := Result + ';outercolors=' + EncodeOuterOutlineColors(LayerColors) +
     ';roleoutercolors=' + EncodeOuterOutlineColors(RoleNameLayerColors);
+  EmotionSeparator := ';emotecolors=';
+  for EmotionColor in EmotionFillColors do
+  begin
+    Result := Result + EmotionSeparator + EncodeTextHex(EmotionColor.RoleName) +
+      ',' + EncodeTextHex(EmotionColor.Emotion) + ',' +
+      IntToHex(EmotionColor.FillColor, 8);
+    EmotionSeparator := '/';
+  end;
 end;
 
 function TSerifDrawSettings.ResolveStyle(
-  const ALayer: Integer; const ARoleName: string): TSerifDrawLayerStyle;
+  const ALayer: Integer; const ARoleName, AEmotion: string): TSerifDrawLayerStyle;
 var
   Colors: TSerifDrawLayerColors;
+  EmotionColor: Cardinal;
   Key: string;
 begin
   Result.Alignment := Alignment;
@@ -1114,8 +1149,10 @@ begin
         Result.OuterOutlineColor := Colors.OuterOutlineColor;
       Result.ShadowColor := Colors.ShadowColor;
       Result.BlurColor := Colors.BlurColor;
-      Exit;
+      Break;
     end;
+  if TryGetEmotionFillColor(ARoleName, AEmotion, EmotionColor) then
+    Result.FillColor := EmotionColor;
 end;
 
 function TSerifDrawSettings.ResolveRoleNameStyle(
@@ -1350,6 +1387,53 @@ begin
     end;
 end;
 
+function TSerifDrawSettings.TryGetEmotionFillColor(
+  const ARoleName, AEmotion: string; out AColor: Cardinal): Boolean;
+var
+  Index: Integer;
+begin
+  AColor := 0;
+  if (Length(EmotionFillColors) = 0) or (AEmotion = '') then
+    Exit(False);
+  Index := FindEmotionFillColor(EmotionFillColors,
+    SerifDrawRoleNameKey(ARoleName), SerifDrawRoleNameKey(AEmotion));
+  Result := Index >= 0;
+  if Result then
+    AColor := EmotionFillColors[Index].FillColor;
+end;
+
+procedure TSerifDrawSettings.SetEmotionFillColor(
+  const ARoleName, AEmotion: string; const AColor: Cardinal);
+var
+  Entry: TSerifDrawEmotionFillColor;
+  Index: Integer;
+begin
+  Entry.RoleName := SerifDrawRoleNameKey(ARoleName);
+  Entry.Emotion := SerifDrawRoleNameKey(AEmotion);
+  if (Entry.RoleName = '') or (Entry.Emotion = '') then
+    Exit;
+  Entry.FillColor := AColor;
+  Index := FindEmotionFillColor(EmotionFillColors, Entry.RoleName, Entry.Emotion);
+  if Index < 0 then
+  begin
+    Index := Length(EmotionFillColors);
+    SetLength(EmotionFillColors, Index + 1);
+  end
+  else
+    EmotionFillColors := Copy(EmotionFillColors, 0, Length(EmotionFillColors));
+  EmotionFillColors[Index] := Entry;
+end;
+
+procedure TSerifDrawSettings.RemoveEmotionFillColor(const ARoleName, AEmotion: string);
+var
+  Index: Integer;
+begin
+  Index := FindEmotionFillColor(EmotionFillColors,
+    SerifDrawRoleNameKey(ARoleName), SerifDrawRoleNameKey(AEmotion));
+  if Index >= 0 then
+    Delete(EmotionFillColors, Index, 1);
+end;
+
 procedure TSerifDrawSettings.RemoveLayerColors(const ARoleName: string);
 var
   I: Integer;
@@ -1428,6 +1512,11 @@ end;
 class function TSerifDrawSettings.TryDecode(const AText: string;
   out ASettings: TSerifDrawSettings; out AError: string): Boolean;
 var
+  EmotionEntry: string;
+  EmotionFields: TArray<string>;
+  EmotionColor: Cardinal;
+  EmotionName: string;
+  EmotionRoleName: string;
   FS: TFormatSettings;
   FrameStyle: TSerifDrawFrameStyle;
   FontStylesValue: Integer;
@@ -2149,6 +2238,24 @@ begin
         OuterOutlineColors := Value
       else if Key = 'roleoutercolors' then
         RoleNameOuterOutlineColors := Value
+      else if (Key = 'emotecolors') and (Value <> '') then
+      begin
+        for EmotionEntry in Value.Split(['/']) do
+        begin
+          EmotionFields := EmotionEntry.Split([',']);
+          if (Length(EmotionFields) <> 3) or
+            not TryDecodeTextHex(EmotionFields[0], EmotionRoleName) or
+            not TryDecodeTextHex(EmotionFields[1], EmotionName) or
+            not TryParseColor(EmotionFields[2], EmotionColor) or
+            (SerifDrawRoleNameKey(EmotionRoleName) = '') or
+            (SerifDrawRoleNameKey(EmotionName) = '') then
+          begin
+            AError := 'Invalid emotion text colors.';
+            Exit(False);
+          end;
+          ASettings.SetEmotionFillColor(EmotionRoleName, EmotionName, EmotionColor);
+        end;
+      end
       else if (Key = 'colors') and (Value <> '') then
       begin
         LayerItems := TStringList.Create;
