@@ -324,8 +324,6 @@ uses
 type
   TControlAccess = class(TControl);
 
-{$I ..\..\..\Chara\SerifCharaColors.inc}
-
 const
   PREVIEW_HANDLE_SIZE = 7;
 
@@ -421,7 +419,8 @@ procedure TFormSerifDrawSettings.CreateDecorationControls;
 const
   PRESET_NAMES: array[TSerifDrawTextDecorationPreset] of string = (
     '白字・黒フチ', '白字・二重フチ（黒＋白）', '黄色テロップ',
-    '白字・やわらかい影', '水色の発光', '白字・装飾なし');
+    '白字・やわらかい影', '水色の発光', '白字・装飾なし',
+    '白字・二重フチ（黒＋キャラ色）');
 var
   Preset: TSerifDrawTextDecorationPreset;
 begin
@@ -1889,8 +1888,7 @@ begin
         AddPreset(BASIC_COLOR_PRESETS[I].Caption, BASIC_COLOR_PRESETS[I].Rgb);
     for Character in SERIF_CHARA_COLOR_DEFS do
     begin
-      Name := Character.Name.Replace('（CeVIO AI）', '').Replace('（COEIROINK）', '')
-        .Replace('（CS）', '（旧版）');
+      Name := SerifDrawCharacterColorName(Character.Name);
       // 汎用のナレーター番号はキャラクター色の候補から外す。
       if (Length(Name) > 3) and CharInSet(Name[3], ['0'..'9']) and
         ((Copy(Name, 1, 2) = '女性') or (Copy(Name, 1, 2) = '男性')) then

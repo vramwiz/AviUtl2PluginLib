@@ -1,4 +1,4 @@
-unit PluginFilterSerifDrawSettings;
+﻿unit PluginFilterSerifDrawSettings;
 
 // SerifDrawのSD7保存形式、共通設定、配役差分、描画用スタイル解決を担当する。
 
@@ -6,6 +6,8 @@ interface
 
 uses
   AviUtl2FilterTypes;
+
+{$I ..\..\Chara\SerifCharaColors.inc}
 
 type
   TSerifDrawFontStyles = Byte;
@@ -18,6 +20,8 @@ const
   SERIF_ALIGN_TRAILING = 2;
   SERIF_FRAME_FILL_SOLID = 0;
   SERIF_FRAME_FILL_VERTICAL_GRADIENT = 1;
+  SERIF_TEXT_DEFAULT_OUTLINE_WIDTH = 15.0;
+  SERIF_TEXT_CHARACTER_OUTER_OUTLINE_WIDTH = 7;
   SERIF_PLACEMENT_TOP_LEFT = 0;
   SERIF_PLACEMENT_TOP_CENTER = 1;
   SERIF_PLACEMENT_TOP_RIGHT = 2;
@@ -43,7 +47,7 @@ const
 
 type
   TSerifDrawTextDecorationPreset = (sdpStandard, sdpDoubleOutline,
-    sdpYellowCaption, sdpSoftShadow, sdpCyanGlow, sdpPlain);
+    sdpYellowCaption, sdpSoftShadow, sdpCyanGlow, sdpPlain, sdpCharacterOuterOutline);
 
   // 配役ごとに独立して保持するのは色だけとする。
   // 配置・寸法・フォント・装飾形状はTSerifDrawSettingsの共通値を使う。
@@ -87,6 +91,8 @@ type
     OuterOutlineColor: Cardinal;
     // 内フチに加える外フチの幅。0は外フチなし。
     OuterOutlineWidth: Integer;
+    // 配役別の外フチ色が未設定なら、キャラの基準色を使う。
+    UseCharacterOuterColor: Boolean;
     ShadowBlur: Double;
     ShadowColor: Cardinal;
     ShadowEnabled: Boolean;
@@ -208,6 +214,7 @@ type
     OutlineWidth: Double;
     OuterOutlineColor: Cardinal;
     OuterOutlineWidth: Integer;
+    UseCharacterOuterColor: Boolean;
     Placement: Byte;
     PositionX: Double;
     PositionY: Double;
@@ -230,6 +237,7 @@ type
     RoleNameOutlineWidth: Double;
     RoleNameOuterOutlineColor: Cardinal;
     RoleNameOuterOutlineWidth: Integer;
+    RoleNameUseCharacterOuterColor: Boolean;
     RoleNameShadowBlur: Double;
     RoleNameShadowColor: Cardinal;
     RoleNameShadowEnabled: Boolean;
@@ -297,6 +305,8 @@ var
 
 // AviUtl2から受け取った現在の設定文字列を復元し、失敗時は既定値を返す。
 function CurrentSerifDrawSettings: TSerifDrawSettings;
+// 色一覧に表示する名前。音声合成ソフトの区別は元の定義名で保持する。
+function SerifDrawCharacterColorName(const AName: string): string;
 // 文字サイズ比の縁取り幅を負荷上限付きの描画pxへ変換する。
 function SerifDrawOutlineWidthPixels(const APercent,
   AFontSize: Double): Double;
@@ -762,12 +772,44 @@ begin
     (Cardinal(G) shl 8) or Cardinal(B);
 end;
 
+function SerifDrawCharacterColorName(const AName: string): string;
+begin
+  Result := AName.Replace('（CeVIO AI）', '').Replace('（COEIROINK）', '')
+    .Replace('（CS）', '（旧版）');
+end;
+
+function ResolveCharacterOuterColor(const ARoleKey: string; const AFallback: Cardinal): Cardinal;
+var
+  Character: TCharaDef;
+  Color: Integer;
+  AliasColor: string;
+begin
+  Result := AFallback;
+  if ARoleKey = '' then
+    Exit;
+
+  AliasColor := '';
+  for Character in SERIF_CHARA_COLOR_DEFS do
+  begin
+    if SerifDrawRoleNameKey(Character.Name) = ARoleKey then
+    begin
+      AliasColor := Character.HexRGB;
+      Break;
+    end;
+    if (AliasColor = '') and (SerifDrawRoleNameKey(SerifDrawCharacterColorName(Character.Name)) = ARoleKey) then
+      AliasColor := Character.HexRGB;
+  end;
+  if TryStrToInt('$' + Copy(AliasColor, 2, 6), Color) then
+    Result := (AFallback and $FF000000) or Cardinal(Color);
+end;
+
 procedure TSerifDrawLayerStyle.ApplyDecorationPreset(
   const APreset: TSerifDrawTextDecorationPreset);
 begin
   FillColor := $FFFFFFFF;
   OutlineEnabled := True;
-  OutlineWidth := 30;
+  OutlineWidth := SERIF_TEXT_DEFAULT_OUTLINE_WIDTH;
+  UseCharacterOuterColor := False;
   OutlineColor := $FF000000;
   OutlineBlur := 0;
   BlurColor := $FF000000;
@@ -784,15 +826,15 @@ begin
   case APreset of
     sdpDoubleOutline:
       begin
-        OutlineWidth := 22;
-        OuterOutlineWidth := 14;
+        OutlineWidth := 11;
+        OuterOutlineWidth := 7;
       end;
     sdpYellowCaption:
       begin
         FillColor := $FFFFE16A;
-        OutlineWidth := 26;
+        OutlineWidth := 13;
         OutlineColor := $FF2B1A11;
-        OuterOutlineWidth := 10;
+        OuterOutlineWidth := 5;
         ShadowEnabled := True;
         ShadowBlur := 4;
         ShadowOffsetX := 8;
@@ -810,13 +852,19 @@ begin
     sdpCyanGlow:
       begin
         FillColor := $FFEAFBFF;
-        OutlineWidth := 16;
+        OutlineWidth := 8;
         OutlineColor := $FF12677C;
         OutlineBlur := 10;
         BlurColor := $D944DFFF;
       end;
     sdpPlain:
       OutlineEnabled := False;
+    sdpCharacterOuterOutline:
+      begin
+        OuterOutlineWidth := SERIF_TEXT_CHARACTER_OUTER_OUTLINE_WIDTH;
+        UseCharacterOuterColor := True;
+        HasOuterOutlineColor := False;
+      end;
   end;
 end;
 
@@ -870,7 +918,7 @@ begin
   Result.LineSpacing := 0;
   Result.OutlineBlur := 0;
   Result.OutlineEnabled := True;
-  Result.OutlineWidth := 30.0;
+  Result.OutlineWidth := SERIF_TEXT_DEFAULT_OUTLINE_WIDTH;
   Result.FillColor := $FFFFFFFF;
   Result.OutlineColor := $FF000000;
   Result.OuterOutlineColor := $FFFFFFFF;
@@ -1096,6 +1144,10 @@ begin
       Result := Result + '/';
     Result := Result + EncodeLayerColors(RoleNameLayerColors[I]);
   end;
+  if UseCharacterOuterColor then
+    Result := Result + ';ochar=1';
+  if RoleNameUseCharacterOuterColor then
+    Result := Result + ';rochar=1';
   // 旧版も配役色を読めるよう、外フチ色は独立した追加項目に保存する。
   Result := Result + ';outercolors=' + EncodeOuterOutlineColors(LayerColors) +
     ';roleoutercolors=' + EncodeOuterOutlineColors(RoleNameLayerColors);
@@ -1130,6 +1182,7 @@ begin
   Result.OutlineColor := OutlineColor;
   Result.OuterOutlineWidth := OuterOutlineWidth;
   Result.OuterOutlineColor := OuterOutlineColor;
+  Result.UseCharacterOuterColor := UseCharacterOuterColor;
   Result.HasOuterOutlineColor := False;
   Result.BlurColor := BlurColor;
   Result.ShadowEnabled := ShadowEnabled;
@@ -1151,6 +1204,9 @@ begin
       Result.BlurColor := Colors.BlurColor;
       Break;
     end;
+  if Result.UseCharacterOuterColor and not Result.HasOuterOutlineColor and
+    Result.OutlineEnabled and (Result.OuterOutlineWidth > 0) then
+    Result.OuterOutlineColor := ResolveCharacterOuterColor(Key, Result.OuterOutlineColor);
   if TryGetEmotionFillColor(ARoleName, AEmotion, EmotionColor) then
     Result.FillColor := EmotionColor;
 end;
@@ -1175,6 +1231,7 @@ begin
   Result.OutlineColor := RoleNameOutlineColor;
   Result.OuterOutlineWidth := RoleNameOuterOutlineWidth;
   Result.OuterOutlineColor := RoleNameOuterOutlineColor;
+  Result.UseCharacterOuterColor := RoleNameUseCharacterOuterColor;
   Result.HasOuterOutlineColor := False;
   Result.BlurColor := RoleNameBlurColor;
   Result.ShadowEnabled := RoleNameShadowEnabled;
@@ -1194,8 +1251,11 @@ begin
         Result.OuterOutlineColor := Colors.OuterOutlineColor;
       Result.ShadowColor := Colors.ShadowColor;
       Result.BlurColor := Colors.BlurColor;
-      Exit;
+      Break;
     end;
+  if Result.UseCharacterOuterColor and not Result.HasOuterOutlineColor and
+    Result.OutlineEnabled and (Result.OuterOutlineWidth > 0) then
+    Result.OuterOutlineColor := ResolveCharacterOuterColor(Key, Result.OuterOutlineColor);
 end;
 
 function TSerifDrawSettings.ResolveFrameStyle(
@@ -1274,6 +1334,7 @@ begin
     RoleNameOutlineWidth := AStyle.OutlineWidth;
     RoleNameOutlineBlur := AStyle.OutlineBlur;
     RoleNameOuterOutlineWidth := AStyle.OuterOutlineWidth;
+    RoleNameUseCharacterOuterColor := AStyle.UseCharacterOuterColor;
     RoleNameShadowEnabled := AStyle.ShadowEnabled;
     RoleNameShadowBlur := AStyle.ShadowBlur;
     RoleNameShadowOffsetX := AStyle.ShadowOffsetX;
@@ -1286,6 +1347,7 @@ begin
     OutlineWidth := AStyle.OutlineWidth;
     OutlineBlur := AStyle.OutlineBlur;
     OuterOutlineWidth := AStyle.OuterOutlineWidth;
+    UseCharacterOuterColor := AStyle.UseCharacterOuterColor;
     ShadowEnabled := AStyle.ShadowEnabled;
     ShadowBlur := AStyle.ShadowBlur;
     ShadowOffsetX := AStyle.ShadowOffsetX;
@@ -2233,6 +2295,22 @@ begin
       begin
         AError := 'Invalid frame shadow color.';
         Exit(False);
+      end
+      else if Key = 'ochar' then
+      begin
+        if not TryParseBoolean(Value, ASettings.UseCharacterOuterColor) then
+        begin
+          AError := 'Invalid character outer outline setting.';
+          Exit(False);
+        end;
+      end
+      else if Key = 'rochar' then
+      begin
+        if not TryParseBoolean(Value, ASettings.RoleNameUseCharacterOuterColor) then
+        begin
+          AError := 'Invalid role name character outer outline setting.';
+          Exit(False);
+        end;
       end
       else if Key = 'outercolors' then
         OuterOutlineColors := Value

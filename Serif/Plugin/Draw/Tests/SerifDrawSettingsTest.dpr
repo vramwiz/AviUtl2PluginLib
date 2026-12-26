@@ -1,4 +1,4 @@
-program SerifDrawSettingsTest;
+﻿program SerifDrawSettingsTest;
 
 {$APPTYPE CONSOLE}
 
@@ -62,7 +62,7 @@ begin
   Require(TSerifDrawSettings.TryDecode(Settings.Encode, Decoded, ErrorText),
     'Double outline failed to round-trip: ' + ErrorText);
   Style := Decoded.ResolveStyle(9, 'Role A');
-  Require((Style.OuterOutlineWidth = 14) and Style.HasOuterOutlineColor and
+  Require((Style.OuterOutlineWidth = 7) and Style.HasOuterOutlineColor and
     (Style.OuterOutlineColor = $00010203),
     'A transparent per-role outer outline must survive a round-trip.');
   Style := Decoded.ResolveRoleNameStyle(9, 'Role A');
@@ -78,6 +78,55 @@ begin
   Require(not TSerifDrawSettings.TryDecode('SD7;colors=' + LEGACY_COLORS +
     ';outercolors=726F6C652061,BAD', Decoded, ErrorText),
     'Invalid per-role outer outline colors must be rejected.');
+end;
+
+procedure CheckCharacterOuterOutline;
+var
+  Colors: TSerifDrawLayerColors;
+  Decoded, Settings: TSerifDrawSettings;
+  ErrorText: string;
+  Style: TSerifDrawLayerStyle;
+begin
+  Settings := TSerifDrawSettings.Default;
+  Style := Settings.ResolveStyle(0, '');
+  Style.ApplyDecorationPreset(sdpCharacterOuterOutline);
+  Require((Style.FillColor = $FFFFFFFF) and (Style.OutlineColor = $FF000000) and
+    (Style.OutlineWidth = 15) and (Style.OuterOutlineWidth = 7),
+    'The character preset must use white text and the narrower black inner outline.');
+  Settings.SetTextDecorationShape(Style, False);
+  Settings.SetEmotionFillColor('ずんだもん', 'あまあま', $FFEEDDCC);
+  Require(TSerifDrawSettings.TryDecode(Settings.Encode, Decoded, ErrorText),
+    'The character outline preset did not round-trip: ' + ErrorText);
+  Style := Decoded.ResolveStyle(9, 'ずんだもん', 'あまあま');
+  Require((Style.FillColor = $FFEEDDCC) and (Style.OuterOutlineColor = $FFC6F5C6) and
+    (Style.OutlineColor = $FF000000), 'Emotion color must only replace the body fill.');
+  Style := Decoded.ResolveStyle(9, '琴葉茜');
+  Require(Style.OuterOutlineColor = $FFFFB5C0, 'Each character must use its own palette color.');
+  Style := Decoded.ResolveStyle(0, 'Unknown role');
+  Require(Style.OuterOutlineColor = Settings.OuterOutlineColor,
+    'Unlisted characters must use the fixed fallback.');
+  Settings.OuterOutlineColor := $80332244;
+  Style := Settings.ResolveStyle(0, '琴葉葵');
+  Require(Style.OuterOutlineColor = $80A8D4FF, 'Character colors must preserve outer opacity.');
+  Colors := Default(TSerifDrawLayerColors);
+  Colors.RoleName := '琴葉茜';
+  Colors.HasOuterOutlineColor := True;
+  Colors.OuterOutlineColor := $40112233;
+  Settings.SetLayerColors(Colors);
+  Require(TSerifDrawSettings.TryDecode(Settings.Encode, Decoded, ErrorText), ErrorText);
+  Style := Decoded.ResolveStyle(0, '琴葉茜');
+  Require(Style.OuterOutlineColor = $40112233, 'Explicit role colors must have priority.');
+  Style := Decoded.ResolveRoleNameStyle(0, '琴葉茜');
+  Require(not Style.UseCharacterOuterColor, 'Text and role name decoration must be independent.');
+  Style.ApplyDecorationPreset(sdpCharacterOuterOutline);
+  Decoded.SetTextDecorationShape(Style, True);
+  Require(TSerifDrawSettings.TryDecode(Decoded.Encode, Settings, ErrorText), ErrorText);
+  Style := Settings.ResolveRoleNameStyle(0, '琴葉葵');
+  Require(Style.OuterOutlineColor = $FFA8D4FF, 'Role name character color must round-trip.');
+  Require(TSerifDrawSettings.TryDecode('SD7;ow=30;row=24;oow=14', Decoded, ErrorText), ErrorText);
+  Require((Decoded.OutlineWidth = 30) and (Decoded.RoleNameOutlineWidth = 24) and
+    (Decoded.OuterOutlineWidth = 14) and not Decoded.UseCharacterOuterColor,
+    'Saved outline widths and fixed colors must retain their original behavior.');
 end;
 
 procedure CheckEmotionFillColors;
@@ -134,8 +183,8 @@ begin
   Require(Settings.FontSize = 54,
     'Default font size must be approximately one third of the old value.');
   Require(Abs(SerifDrawOutlineWidthPixels(Settings.OutlineWidth,
-    Settings.FontSize) - 16.2) < 0.001,
-    'Default outline ratio must preserve the previous visual width.');
+    Settings.FontSize) - 8.1) < 0.001,
+    'Default outline width must be half of the previous visual width.');
   Require(SerifDrawOutlineWidthPixels(
     SERIF_TEXT_OUTLINE_WIDTH_MAX_PERCENT, 2000) =
     SERIF_TEXT_OUTLINE_WIDTH_MAX_PIXELS,
@@ -532,5 +581,6 @@ begin
     'Removed role did not use the common color.');
   CheckTextDecoration;
   CheckEmotionFillColors;
+  CheckCharacterOuterOutline;
   Writeln('SerifDraw SD7 settings tests passed.');
 end.
