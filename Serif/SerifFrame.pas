@@ -67,6 +67,7 @@ type
     FScenarioCharas : TSerifScenarioCharaList;      // RuntimeContext所有の参照
     FScenarioMsgs   : TSerifScenarioMsgList;        // RuntimeContext所有の参照
     FSceneID        : Integer;
+    FLayoutPPI      : Integer;
     FFormVisibleSerif: Boolean;                      // True:フォーム表示中
     FDisplayPagesEnabled: Boolean;                   // 製品Profileが表示Aliasを提供する場合だけTrue
 
@@ -338,6 +339,7 @@ begin
     FSplitterInput.Height := MulDiv(5, CurrentPPI, 96);
     FSplitterInput.MinSize := MulDiv(210, CurrentPPI, 96);
   end;
+  FLayoutPPI := CurrentPPI;
 end;
 
 procedure TFrameSerif.UpdateToolbarIcons;
@@ -389,7 +391,7 @@ var
 begin
   // 最上位フレームがAviUtl2またはフォームへ接続された後にだけ、
   // ClientWidthを使うVOICEVOX子フレームのDPI再配置を実行する。
-  ApplyDpi;
+  if FLayoutPPI <> CurrentPPI then ApplyDpi;
   if FFormVisibleSerif then begin
     if not SyncProjectAndScene then Exit;
     // ShowProjectFolder で監視を止めるため、表示済みフレームでも復元状態を再適用する。
@@ -553,8 +555,11 @@ end;
 
 
 procedure TFrameSerif.ShowProjectFolder(folder: string);
+var
+  ProjectChanged: Boolean;
 begin
-  if folder <> FSelectFolder then begin
+  ProjectChanged := folder <> FSelectFolder;
+  if ProjectChanged then begin
     AviUtl2SerifResetContinuousSend;
     LoadSerifProjectData(folder, FScenes, FCharas, FWatchers,
       FCommonWatchers, FConfig);
@@ -567,7 +572,9 @@ begin
   OpenSerifStyleProject(folder);
   WriteSerifAviUtlProjectFolder(folder);
   TabView;
-  FTBarManager.Activate(0);
+  // 本文の書き戻しでも呼ばれるため、表示中の台本を再生成しない。
+  if ProjectChanged or (FTBarManager.ActiveIndex <> 0) then
+    FTBarManager.Activate(0);
 end;
 
 procedure TFrameSerif.OpenSpeechSynthesisProject(const Folder: string);

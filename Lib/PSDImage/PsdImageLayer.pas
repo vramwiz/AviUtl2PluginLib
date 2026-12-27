@@ -20,6 +20,8 @@ type
     FBlendGlay    : TPsdFileBlend;
     FNameShifJis  : AnsiString;
     FNameUnicode  : string;
+    FSourceName   : string;
+    FLayerID      : Cardinal;
     FLayerType    : Integer;          // 0:表情 1,2:開く 3:閉じる
     FProtectFlag  : Integer;
     FOwner        : TObject;
@@ -88,6 +90,8 @@ type
     property Name : string read GetName write SetName;
     property NameShifJis :AnsiString read FNameShifJis write FNameShifJis;
     property NameUnicode :string read FNameUnicode;
+    property SourceName : string read FSourceName;
+    property LayerID : Cardinal read FLayerID;
     property LayerType : Integer read FLayerType write FLayerType;
     property ProtectFlag : Integer read FProtectFlag;
     property Owner : TObject read FOwner write FOwner;
@@ -624,6 +628,13 @@ begin
       else if sa= 'lspf' then begin
         LoadFromStreamLspf(fs);
       end
+      else if sa = 'lyid' then begin
+        var Len := fs.ReadBin(4);
+        if Len = 4 then
+          FLayerID := Cardinal(fs.ReadBin(4))
+        else
+          fs.ReadDumy(Len);
+      end
       else if sa= 'tsly' then begin
         LoadFromStreamEtc(fs);
       end
@@ -632,6 +643,7 @@ begin
       end;
     end;
   end;
+  FSourceName := Name;
   result := True;
 end;
 

@@ -38,7 +38,7 @@ uses
   Windows, Messages, SysUtils, Classes, Graphics, Controls, Forms, Dialogs,
   StdCtrls, ExtCtrls,Jpeg,PngImage,System.StrUtils,PsdImageDefine,
   PsdImageFileStreamBuf,PsdImageBlend,PsdImageChannel,PsdImageLayer,PsdImageTree,
-  PsdImageResource;
+  PsdImageResource, System.JSON;
 
 // 描画モード関数ポインタの型を定義（引数: TFourth, TFourth / 戻り値: TFourth）
 type
@@ -72,6 +72,7 @@ type TPSDImage = class(TPersistent)
     // ------------------------------------------------------------------------
     FBitmapLines : array of Pointer;
     FFileName    : string;             // データ読み込み時に使用するファイル名
+    FLayoutSourceFileName: string;
     FFlipMode    : Integer;
     FDebugMarkerRoute: string;         // デバッグダンプ用。仮想マーカー補完の分岐メモ。
     // ------------------------------------------------------------------------
@@ -127,9 +128,12 @@ type TPSDImage = class(TPersistent)
     function GetBitmap: TBitmap;
     function GetBitmapThumbnail: TBitmap;
     function GetLayerVisibleString: string;
+    function GetNamedLayerVisibleString: string;
     procedure SetLayerVisibleString(const Value: string);
   protected
     FRendered    : Boolean;            // True:レンダー済み
+    function ExportLayerLayout: TJSONArray;
+    function EffectiveLayoutFileName: string;
     // 派生クラスで出力専用サイズを差し替えられるよう、Width/Height はゲッター経由にする
     function GetWidth: Integer; virtual;
     function GetHeight: Integer; virtual;
@@ -162,6 +166,8 @@ type TPSDImage = class(TPersistent)
     function FindVisibilityRule(TriggerTree: TPsdFileTree): TPsdFileTreeVisibilityRule;
 
     property FileName : string read FFilename;
+    // 保存直前の一時コピーは、元PSDと同じ構成履歴に記録する。
+    property LayoutSourceFileName: string read FLayoutSourceFileName write FLayoutSourceFileName;
     property Layers  : TPsdFileLayers read FLayers;
     property Trees  : TPsdFileTrees read FTrees;
     property VisibilityRules: TPsdFileTreeVisibilityRules read FVisibilityRules;
@@ -174,6 +180,10 @@ type TPSDImage = class(TPersistent)
     property FlipMode : Integer read FFlipMode write FFlipMode;
     property BlendModeBMPFuncs: TBlendModeFuncs read FBlendModeBMPFuncs;
     property BlendModeFilterFuncs: TBlendModeFuncs read FBlendModeFilterFuncs;
+    // The legacy form remains available for positional render/cache keys.
+    function UpgradeLayerVisibility(const Value: string): string;
+    function CanUpgradeLayerVisibility(const Value: string): Boolean;
+    property NamedLayerVisibleString: string read GetNamedLayerVisibleString;
     property LayerVisibleString: string read GetLayerVisibleString write SetLayerVisibleString;
     property DebugMarkerRoute: string read FDebugMarkerRoute write FDebugMarkerRoute;
   end;
@@ -409,6 +419,7 @@ begin
   fs := TFileStreamBuf.Create(FileName);
   try
     FFileName := FileName;                        // ファイル名を保存　※要改良？
+    FTreeLists.LayoutFileName := EffectiveLayoutFileName;
     LoadFromFileHeader(fs);                       // ヘッダを処理
     LoadFromFileColorMode(fs);                    // カラーモードを処理
     FResource.LoadFromFile(fs);
@@ -1005,6 +1016,47 @@ begin
   FFlipMode := FTreeLists.FlipMode;
 end;
 
+function TPSDImage.GetNamedLayerVisibleString: string;
+begin
+  Result := FTreeLists.GetNamedVisibility;
+end;
+
+function TPSDImage.ExportLayerLayout: TJSONArray;
+begin
+  Result := FTreeLists.ExportLayerLayout;
+end;
+
+function TPSDImage.EffectiveLayoutFileName: string;
+begin
+  if FLayoutSourceFileName <> '' then Exit(FLayoutSourceFileName);
+  Result := FFileName;
+end;
+
+function TPSDImage.CanUpgradeLayerVisibility(const Value: string): Boolean;
+begin
+  Result := FTreeLists.MatchesLegacyVisibility(Value);
+end;
+
+function TPSDImage.UpgradeLayerVisibility(const Value: string): string;
+var
+  Previous: string;
+  PreviousFlip: Integer;
+begin
+  Result := Value;
+  if not CanUpgradeLayerVisibility(Value) then
+    Exit(FTreeLists.ConvertLegacyVisibility(Value));
+  Previous := FTreeLists.VisibleString;
+  PreviousFlip := FFlipMode;
+  try
+    LayerVisibleString := Value;
+    Result := NamedLayerVisibleString;
+  finally
+    FTreeLists.VisibleString := Previous;
+    FFlipMode := PreviousFlip;
+    FRendered := False;
+  end;
+end;
+
 function TPSDImage.GetWidth: Integer;
 begin
   Result := FWidth;
@@ -1020,7 +1072,10 @@ begin
   // 以前の可視状態を引きずらないよう、復元前に必ず初期状態へ戻す
   VisibleInit();
   FTreeLists.FlipMode := FFlipMode;
-  FTreeLists.VisibleString := Value;
+  if FTreeLists.MatchesLegacyVisibility(Value) then
+    FTreeLists.VisibleString := Value
+  else
+    FTreeLists.ApplyNamedVisibility(Value);
 end;
 
 end.

@@ -202,16 +202,13 @@ begin
 end;
 
 procedure TFrameSerifScene.SceneChange(SceneID: Integer);
-var
-  i: Integer;
 begin
-  i := SceneID;
-  if i = -1 then Exit;
-  if i < 0 then Exit;
   if FScenes = nil then Exit;
+  if (SceneID < 0) or (SceneID >= FScenes.Count) then Exit;
 
-  if i >= FScenes.Count then Exit;
-  SelectSceneByIndex(i, True);
+  // 選択通知で同じシーンを受け取ったときは、一覧とスクロール位置を維持する。
+  if (ComboScene.ItemIndex = SceneID) and (FSelectScene = FScenes[SceneID]) then Exit;
+  SelectSceneByIndex(SceneID, True);
 end;
 
 

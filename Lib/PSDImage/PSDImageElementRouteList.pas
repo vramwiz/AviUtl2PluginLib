@@ -42,6 +42,7 @@ type
 	    FElementName: string; // 大分類名
 	    FPartName: string; // 小分類名
     FCandidates: TPSDElementRouteCandidates; // この大分類／小分類に一致する実レイヤー候補一覧
+    function SelectCandidate(const LayerKey: string): TPSDElementRouteCandidate;
   public
     // 大分類名と小分類名を保持して索引項目を作成する
 	    constructor Create(const AGroupName, AElementName, APartName: string);
@@ -52,9 +53,9 @@ type
     // この索引項目の候補から最適な候補を返す
     function BestCandidate: TPSDElementRouteCandidate;
     // 最適候補が表示状態かを返す
-    function IsVisible: Boolean;
+    function IsVisible(const LayerKey: string = ''): Boolean;
     // 最適候補を表示状態にする
-    function SetVisible: Boolean;
+    function SetVisible(const LayerKey: string = ''): Boolean;
     // 最適候補を非表示状態にする
     function ClearVisible: Boolean;
 	    property GroupName: string read FGroupName;
@@ -67,9 +68,12 @@ type
   TPSDElementRouteList = class(TObjectList<TPSDElementRouteItem>)
   private
     // 旧設定の排他マーカーなし大分類名にも対応して索引項目を返す。
-    function FindItem(const GroupName, ElementName, PartName: string): TPSDElementRouteItem;
+    function FindItem(const GroupName, ElementName, PartName: string;
+      const LayerKey: string = ''): TPSDElementRouteItem;
     // 親ルート・大分類名・小分類名が一致する候補の中から選ぶ。
-    function FindExactItem(const GroupName, ElementName, PartName: string): TPSDElementRouteItem;
+    function FindExactItem(const GroupName, ElementName, PartName, LayerKey: string): TPSDElementRouteItem;
+    function SelectItem(const GroupName, ElementName, PartName: string;
+      var LayerKey: string; OnlyForDuplicates: Boolean): TPSDElementRouteItem;
     // PSDレイヤーインデックスから対応するツリーを返す
     function LayerIndexToTree(PSDImage: TPSDImage; LayerIndex: Integer): TPsdFileTree;
     // Root仮想大分類の候補索引を構築する
@@ -95,13 +99,15 @@ type
 	    procedure AddRoute(const GroupName, ElementName, PartName: string; Tree: TPsdFileTree); overload;
     // 大分類／小分類に対応する最適候補を表示状態にする
 	    function SetElementPart(const ElementName, PartName: string): Boolean; overload;
-	    function SetElementPart(const GroupName, ElementName, PartName: string): Boolean; overload;
+	    function SetElementPart(const GroupName, ElementName, PartName: string;
+        const LayerKey: string = ''; OnlyForDuplicates: Boolean = False): Boolean; overload;
     // 大分類／小分類に対応する最適候補を非表示状態にする
 	    function ClearElementPart(const ElementName, PartName: string): Boolean; overload;
 	    function ClearElementPart(const GroupName, ElementName, PartName: string): Boolean; overload;
     // 大分類／小分類に対応する最適候補が表示状態かを返す
 	    function IsElementPartVisible(const ElementName, PartName: string): Boolean; overload;
-	    function IsElementPartVisible(const GroupName, ElementName, PartName: string): Boolean; overload;
+	    function IsElementPartVisible(const GroupName, ElementName, PartName: string;
+        const LayerKey: string = ''; OnlyForDuplicates: Boolean = False): Boolean; overload;
   end;
 implementation
 
@@ -349,19 +355,34 @@ begin
   Result := FCandidates.BestCandidate;
 end;
 
-function TPSDElementRouteItem.IsVisible: Boolean;
+function TPSDElementRouteItem.SelectCandidate(const LayerKey: string): TPSDElementRouteCandidate;
+var
+  Match: TPSDElementRouteCandidate;
+begin
+  if LayerKey = '' then Exit(BestCandidate);
+  Match := nil;
+  for var Candidate in FCandidates do
+    if TPsdFileTreeExs.LayerIdentity(Candidate.Tree) = LayerKey then
+    begin
+      if Match <> nil then Exit(nil);
+      Match := Candidate;
+    end;
+  Result := Match;
+end;
+
+function TPSDElementRouteItem.IsVisible(const LayerKey: string): Boolean;
 var
   Candidate: TPSDElementRouteCandidate;
 begin
-  Candidate := BestCandidate;
+  Candidate := SelectCandidate(LayerKey);
   Result := (Candidate <> nil) and Candidate.IsVisible;
 end;
 
-function TPSDElementRouteItem.SetVisible: Boolean;
+function TPSDElementRouteItem.SetVisible(const LayerKey: string): Boolean;
 var
   Candidate: TPSDElementRouteCandidate;
 begin
-  Candidate := BestCandidate;
+  Candidate := SelectCandidate(LayerKey);
   Result := Candidate <> nil;
   if Result then
   begin
@@ -573,20 +594,22 @@ begin
   end;
 end;
 
-function TPSDElementRouteList.FindItem(const GroupName, ElementName, PartName: string): TPSDElementRouteItem;
+function TPSDElementRouteList.FindItem(const GroupName, ElementName, PartName,
+  LayerKey: string): TPSDElementRouteItem;
 var
   LegacyElementName: string;
 begin
-  Result := FindExactItem(GroupName, ElementName, PartName);
+  Result := FindExactItem(GroupName, ElementName, PartName, LayerKey);
   if Result <> nil then Exit;
 
   // 後から排他選択になった大分類を、保存済みのマーカーなしの名前から解決する。
   LegacyElementName := Trim(ElementName);
   if (LegacyElementName <> '') and not CharInSet(LegacyElementName[1], ['*', '+', '!', '-']) then
-    Result := FindExactItem(GroupName, '*' + LegacyElementName, PartName);
+    Result := FindExactItem(GroupName, '*' + LegacyElementName, PartName, LayerKey);
 end;
 
-function TPSDElementRouteList.FindExactItem(const GroupName, ElementName, PartName: string): TPSDElementRouteItem;
+function TPSDElementRouteList.FindExactItem(const GroupName, ElementName, PartName,
+  LayerKey: string): TPSDElementRouteItem;
 var
   i: Integer;
   Item: TPSDElementRouteItem;
@@ -606,8 +629,10 @@ begin
        SameText(Trim(Item.ElementName), Trim(ElementName)) and
        SameText(Trim(Item.PartName), Trim(PartName)) then
     begin
-      Candidate := Item.BestCandidate;
+      Candidate := Item.SelectCandidate(LayerKey);
       if Candidate = nil then Continue;
+      if (LayerKey <> '') and (Result <> nil) and
+        (Result.SelectCandidate(LayerKey).Tree <> Candidate.Tree) then Exit(nil);
 
       CandidateScore := Candidate.Score;
       if CandidateScore > BestScore then
@@ -619,18 +644,41 @@ begin
   end;
 end;
 
+function TPSDElementRouteList.SelectItem(const GroupName, ElementName, PartName: string;
+  var LayerKey: string; OnlyForDuplicates: Boolean): TPSDElementRouteItem;
+var
+  Preferred: TPSDElementRouteItem;
+  DefaultTree, PreferredTree: TPsdFileTree;
+begin
+  if not OnlyForDuplicates or (LayerKey = '') then
+    Exit(FindItem(GroupName, ElementName, PartName, LayerKey));
+  Result := FindItem(GroupName, ElementName, PartName);
+  Preferred := FindItem(GroupName, ElementName, PartName, LayerKey);
+  if (Preferred <> nil) and (Result <> nil) then
+  begin
+    DefaultTree := Result.BestCandidate.Tree;
+    PreferredTree := Preferred.SelectCandidate(LayerKey).Tree;
+    if (DefaultTree.Layer.Name = PreferredTree.Layer.Name) and
+      (DefaultTree.Owners.Count > 0) and (PreferredTree.Owners.Count > 0) and
+      (DefaultTree.Owners.Last = PreferredTree.Owners.Last) then Exit(Preferred);
+  end;
+  LayerKey := '';
+end;
+
 function TPSDElementRouteList.IsElementPartVisible(const ElementName, PartName: string): Boolean;
 begin
   Result := IsElementPartVisible('', ElementName, PartName);
 end;
 
 function TPSDElementRouteList.IsElementPartVisible(const GroupName, ElementName,
-  PartName: string): Boolean;
+  PartName, LayerKey: string; OnlyForDuplicates: Boolean): Boolean;
 var
   Item: TPSDElementRouteItem;
+  Key: string;
 begin
-  Item := FindItem(GroupName, ElementName, PartName);
-  Result := (Item <> nil) and Item.IsVisible;
+  Key := LayerKey;
+  Item := SelectItem(GroupName, ElementName, PartName, Key, OnlyForDuplicates);
+  Result := (Item <> nil) and Item.IsVisible(Key);
 end;
 
 function TPSDElementRouteList.LayerIndexToTree(PSDImage: TPSDImage; LayerIndex: Integer): TPsdFileTree;
@@ -666,15 +714,17 @@ begin
 end;
 
 function TPSDElementRouteList.SetElementPart(const GroupName, ElementName,
-  PartName: string): Boolean;
+  PartName, LayerKey: string; OnlyForDuplicates: Boolean): Boolean;
 var
   Item: TPSDElementRouteItem;
+  Key: string;
 begin
-  Item := FindItem(GroupName, ElementName, PartName);
+  Key := LayerKey;
+  Item := SelectItem(GroupName, ElementName, PartName, Key, OnlyForDuplicates);
   {$IFDEF DEBUG}
   DebugLogRouteItem('SetElementPart', GroupName, ElementName, PartName, Item);
   {$ENDIF}
-  Result := (Item <> nil) and Item.SetVisible;
+  Result := (Item <> nil) and Item.SetVisible(Key);
   {$IFDEF DEBUG}
   RouteDebugLog(Format('SetElementPart result=%s Group="%s" Element="%s" Part="%s"',
     [BoolToStr(Result, True), GroupName, ElementName, PartName]));

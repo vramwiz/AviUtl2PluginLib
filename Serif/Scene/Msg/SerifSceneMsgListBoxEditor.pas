@@ -51,8 +51,9 @@ type
     procedure ItemDown();
     procedure ItemToggleExclamation;
     procedure ItemToggleQuestion;
-    procedure ItemEnterPosPrev;
-    procedure ItemEnterPosNext;
+    // 改行の移動・追加・削除で本文が変わった場合に True を返す。
+    function ItemEnterPosPrev: Boolean;
+    function ItemEnterPosNext: Boolean;
     procedure ItemEnterSelPrev;
     procedure ItemEnterSelNext;
     procedure ItemSelectClear();
@@ -529,7 +530,7 @@ end;
 
 function TSerifSceneMsgListBoxEditor.SortByTimeline: Boolean;
 var
-  i, j: Integer;
+  FirstUnsortedIndex, i, j: Integer;
   Msg1, Msg2: TSerifSceneMsgItem;
 
   function ShouldSwap(A, B: TSerifSceneMsgItem): Boolean;
@@ -552,9 +553,18 @@ begin
   if IsEditing then Exit;                                       // 編集中は対象Indexがずれるため未処理
   if FMsgs.Count <> Items.Count then Exit;                      // MsgsとItemsの数が違う場合は未処理
 
+  // 整列済みの場合は EndUpdate による一覧全体の再描画を発生させない。
+  FirstUnsortedIndex := 1;
+  while FirstUnsortedIndex < FMsgs.Count do
+  begin
+    if ShouldSwap(FMsgs[FirstUnsortedIndex - 1], FMsgs[FirstUnsortedIndex]) then Break;
+    Inc(FirstUnsortedIndex);
+  end;
+  if FirstUnsortedIndex >= FMsgs.Count then Exit;
+
   Items.BeginUpdate;                                            // ソート中のちらつきを抑える
   try
-    for i := 1 to FMsgs.Count - 1 do                            // 安定ソート用に先頭から順に見る
+    for i := FirstUnsortedIndex to FMsgs.Count - 1 do            // 整列済みの範囲を飛ばす
     begin
       j := i;                                                   // 現在位置を前方向へ差し込む
       while j > 0 do
@@ -573,59 +583,61 @@ begin
 end;
 
 // 改行位置を1文字前へ移動する
-procedure TSerifSceneMsgListBoxEditor.ItemEnterPosPrev;
+function TSerifSceneMsgListBoxEditor.ItemEnterPosPrev: Boolean;
 var
   Item: TSerifSceneMsgItem;
   S: string;
   P: Integer;
 begin
+  Result := False;
   Item := GetMsgItem(ItemIndex);
   if Item = nil then Exit;
   S := Item.Voice;
   P := FindBreakPosition;
-  // 改行が無い場合は末尾1文字前に新規作成する
   if P = -1 then
   begin
-    if Length(S) >= 2 then begin
-      Insert(#13#10, S, Length(S));
-      Item.Voice := S;
-      RefreshItemHeight(ItemIndex,S);
-      Exit;
-    end;
+    // 改行が無い場合は末尾1文字前に新規作成する。
+    if Length(S) < 2 then Exit;
+    Insert(#13#10, S, Length(S));
+  end
+  else
+  begin
+    // 先頭位置より前へは動かせない。
+    if P <= 1 then Exit;
+    // 連続改行は作らない。
+    if (P > 2) and (Copy(S, P - 2, 2) = #13#10) then Exit;
+    Delete(S, P, 2);
+    Insert(#13#10, S, P - 1);
   end;
-  P := FindBreakPosition;
-  // 先頭位置より前へは動かせない
-  if P <= 1 then Exit;
-  S := Item.Voice;
-  // 連続改行は作らない
-  if (P > 2) and (Copy(S,P-2,2) = #$0d#$0a) then Exit;
-  Delete(S, P, 2);
-  Insert(#13#10, S, P-1);
   Item.Voice := S;
-  RefreshItemHeight(ItemIndex,S);
+  RefreshItemHeight(ItemIndex, S);
+  Result := True;
 end;
 
 // 改行位置を1文字後へ移動する
-procedure TSerifSceneMsgListBoxEditor.ItemEnterPosNext;
+function TSerifSceneMsgListBoxEditor.ItemEnterPosNext: Boolean;
 var
   Item: TSerifSceneMsgItem;
   S: string;
   P: Integer;
 begin
+  Result := False;
   Item := GetMsgItem(ItemIndex);
   if Item = nil then Exit;
   P := FindBreakPosition;
   if P <= 0 then Exit;
   S := Item.Voice;
+  // 文末にある改行は右へ動かせない。
+  if P = Length(S) - 1 then Exit;
   Delete(S, P, 2);
-  // 連続改行は作らない
-  if Copy(S,P,2) = #$0d#$0a then Exit;
-  // 末尾以外なら1文字後へ挿入する
-  if Length(S) <> P then begin
-    Insert(#13#10, S, P+1);
-  end;
+  // 連続改行は作らない。
+  if Copy(S, P, 2) = #13#10 then Exit;
+  // 末尾以外なら1文字後へ挿入する。
+  if Length(S) <> P then
+    Insert(#13#10, S, P + 1);
   Item.Voice := S;
-  RefreshItemHeight(ItemIndex,S);
+  RefreshItemHeight(ItemIndex, S);
+  Result := True;
 end;
 
 // 現在参照中の改行位置を返す

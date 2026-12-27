@@ -10,7 +10,7 @@ uses
   PSDImageElementList,PSDImageElementRouteList,PSDImageFlipLayer,PSDImageAviUtl2Filter,
   PSDImageCustomKindDetector,PSDImageCustomDispatcher,
   PsdImageDefine,PsdImageFileStreamBuf,
-  PsdImageLayer,PsdImageTree;
+  PsdImageLayer,PsdImageTree,System.JSON;
 
 type
   TPsdVirtualMarkerMode = (pmmEnsure, pmmReplace, pmmRemove);
@@ -23,6 +23,7 @@ type TPSDImageAviUtl2 = class(TPSDImageAviUtl2Filter)
     FElementRoutes      : TPSDElementRouteList;
     FFlip               : TPSDImageFlipLayer;
     FPSDKind            : TPSDImageKind;     // PSD読み込み後に判定した独自処理種別
+    FLegacyFaceRoutes  : TJSONObject;
 
     FRenderBitmap       : TBitmap;           // AviUtl用の高速描画経路で合成した結果を、VCL表示用に保持する。
     FRenderBuffer       : Pointer;           // RenderAviUtlFilter と同じ形式で最後まで合成する作業バッファ。
@@ -44,6 +45,7 @@ type TPSDImageAviUtl2 = class(TPSDImageAviUtl2Filter)
 
     procedure RenderAviUtlFilterSub(tss : TPsdFileTrees;fs : TFileStreamBuf;DestBuffer: Pointer);
     // 実際の描画順にレイヤーと比較用キーを並べる。
+    procedure RememberLayerLayout;
     procedure BuildAviUtlFilterLayerList(tss: TPsdFileTrees; LayerList: TList; Keys: TStrings);
     // 差分キャッシュ使用時の描画本体。StartIndex から描き、必要なら途中結果を保存する。
     procedure RenderAviUtlFilterLayers(LayerList: TList; fs: TFileStreamBuf;
@@ -135,6 +137,7 @@ type TPSDImageAviUtl2 = class(TPSDImageAviUtl2Filter)
     // 大分類小分類から表情を変更
     procedure SetElementPart(const Element,Part :string); overload;
     procedure SetElementPart(const Group,Element,Part :string); overload;
+    procedure SetSavedFacePart(const Group, Element, Part: string);
     // 大分類小分類から加算パーツなどを解除
     procedure ClearElementPart(const Element,Part :string); overload;
     procedure ClearElementPart(const Group,Element,Part :string); overload;
@@ -144,6 +147,9 @@ type TPSDImageAviUtl2 = class(TPSDImageAviUtl2Filter)
     procedure SetElementPartIndex(const Index : Integer);
     //  True:大分類小分類インデックスに該当するレイヤーが表示状態
     function IsElementPartIndexVisible(const Index: Integer): Boolean;
+    function MotionLayerIdentity(Index: Integer): string;
+    function FindMotionIndex(const Identity: string): Integer;
+    function SavedFaceIdentity(const Group, Element, Part: string): string;
     // インデックス値に該当する大分類小分類を返す
     function IndexToElementPartName(const Index : Integer;var Element,Part : string) :  Boolean; overload;
     function IndexToElementPartName(const Index : Integer;var Group,Element,Part : string) :  Boolean; overload;
@@ -169,8 +175,7 @@ type TPSDImageAviUtl2 = class(TPSDImageAviUtl2Filter)
 implementation
 
 {$IFDEF DEBUG}
-uses
-  PSDImageDebugLog;
+uses PSDImageDebugLog;
 {$ENDIF}
 
 {
@@ -222,6 +227,7 @@ begin
     FreeMem(FRenderBuffer);
   FRenderBitmap.Free;
   FFlip.Free;
+  FLegacyFaceRoutes.Free;
   FElementRoutes.Free;
   FElements.Free;
   inherited;
@@ -354,7 +360,103 @@ begin
   //FElements.ApplyElementStarsByMatchingBounds; // 矩形が一致する大分類レイヤーへ '*' を付ける
   FElementRoutes.BuildFromElements(Self,FElements); // 大分類小分類からレイヤーツリーへの索引を作成
   FFlip.ParseFromPSD(Self);
+  RememberLayerLayout;
   //DebugPSDLoad('End', Self, FileName);
+end;
+
+function SavedFaceKey(const Group, Element, Part: string): string;
+begin
+  Result := AnsiUpperCase(Trim(Group) + #1 + Trim(Element) + #1 + Trim(Part));
+end;
+
+procedure TPSDImageAviUtl2.RememberLayerLayout;
+var
+  Layout: TJSONArray;
+  Parts, Faces, Baseline: TJSONObject;
+  PositiveIndex: Integer;
+begin
+  FreeAndNil(FLegacyFaceRoutes);
+  Layout := ExportLayerLayout;
+  Parts := TJSONObject.Create;
+  try
+    for var ElementIndex := 0 to FElements.Count - 1 do
+      for var PartIndex := 0 to FElements[ElementIndex].Parts.Count - 1 do
+      begin
+        var Part := FElements[ElementIndex].Parts[PartIndex];
+        PositiveIndex := Part.ElementPartIndex;
+        if PositiveIndex <= 0 then Continue;
+        var Route := TJSONArray.Create;
+        Parts.AddPair(IntToStr(PositiveIndex), Route);
+        Route.Add(FElements[ElementIndex].Group);
+        Route.Add(FElements[ElementIndex].Name);
+        Route.Add(Part.Name);
+        if (Part.LayerIndex >= 0) and (Part.LayerIndex < Layers.Count) then
+          Route.Add(TPsdFileTreeExs.LayerIdentity(TPsdFileTree(Layers[Part.LayerIndex].Tree)))
+        else
+          Route.Add('');
+      end;
+    Faces := TJSONObject.Create;
+    Parts.AddPair('faces', Faces);
+    for var Route in FElementRoutes do
+      if Route.Candidates.Count = 1 then
+      begin
+        var Key := SavedFaceKey(Route.GroupName, Route.ElementName, Route.PartName);
+        var Identity := TPsdFileTreeExs.LayerIdentity(Route.Candidates[0].Tree);
+        var Existing := Faces.GetValue(Key);
+        if Existing = nil then
+          Faces.AddPair(Key, Identity)
+        else if (Existing.Value <> '') and (Existing.Value <> Identity) then
+        begin
+          Faces.RemovePair(Key).Free;
+          Faces.AddPair(Key, '');
+        end;
+      end;
+    Baseline := ReadPSDLayerLayout(EffectiveLayoutFileName, 0);
+    try
+      if (Baseline <> nil) and (Baseline.GetValue('layers') is TJSONArray) and
+        (TJSONArray(Baseline.GetValue('layers')).Count <> Layout.Count) and
+        (Baseline.GetValue('parts') is TJSONObject) then
+      begin
+        var OldFaces := TJSONObject(Baseline.GetValue('parts')).GetValue('faces');
+        if OldFaces is TJSONObject then FLegacyFaceRoutes := OldFaces.Clone as TJSONObject;
+      end;
+    finally
+      Baseline.Free;
+    end;
+    RememberPSDLayerLayout(EffectiveLayoutFileName, Layout, Parts);
+  finally
+    Parts.Free;
+    Layout.Free;
+  end;
+end;
+
+function TPSDImageAviUtl2.MotionLayerIdentity(Index: Integer): string;
+begin
+  Result := '';
+  for var I := 0 to FElements.Count - 1 do
+    for var J := 0 to FElements[I].Parts.Count - 1 do
+    begin
+      var Part := FElements[I].Parts[J];
+      if (Part.ElementPartIndex = Index) and (Part.LayerIndex >= 0) and
+        (Part.LayerIndex < Layers.Count) then
+        Exit(TPsdFileTreeExs.LayerIdentity(TPsdFileTree(Layers[Part.LayerIndex].Tree)));
+    end;
+end;
+
+function TPSDImageAviUtl2.FindMotionIndex(const Identity: string): Integer;
+begin
+  Result := 0;
+  if Identity = '' then Exit;
+  for var I := 0 to FElements.Count - 1 do
+    for var J := 0 to FElements[I].Parts.Count - 1 do
+    begin
+      var Part := FElements[I].Parts[J];
+      if (Part.ElementPartIndex <= 0) or (Part.LayerIndex < 0) or
+        (Part.LayerIndex >= Layers.Count) then Continue;
+      if TPsdFileTreeExs.LayerIdentity(TPsdFileTree(Layers[Part.LayerIndex].Tree)) <> Identity then Continue;
+      if (Result <> 0) and (Result <> Part.ElementPartIndex) then Exit(0);
+      Result := Part.ElementPartIndex;
+    end;
 end;
 
 procedure TPSDImageAviUtl2.EnsureRenderBuffer;
@@ -910,6 +1012,22 @@ begin
   end;
 end;
 
+function TPSDImageAviUtl2.SavedFaceIdentity(const Group, Element, Part: string): string;
+var
+  Identity: TJSONValue;
+begin
+  Result := '';
+  if FLegacyFaceRoutes = nil then Exit;
+  Identity := FLegacyFaceRoutes.GetValue(SavedFaceKey(Group, Element, Part));
+  if Identity is TJSONString then Result := Identity.Value;
+end;
+
+procedure TPSDImageAviUtl2.SetSavedFacePart(const Group, Element, Part: string);
+begin
+  if FElementRoutes.SetElementPart(Group, Element, Part,
+    SavedFaceIdentity(Group, Element, Part)) then Invalidate;
+end;
+
 procedure TPSDImageAviUtl2.ClearElementPart(const Element, Part: string);
 begin
   if FElementRoutes.ClearElementPart(Element,Part) then begin
@@ -954,7 +1072,7 @@ var
   Group,Element,Part : string;
 begin
   if not FElements.IndexToElementPartName(Index,Group,Element,Part) then Exit; // 保存済み ElementPartIndex から Group も復元する
-  if FElementRoutes.SetElementPart(Group,Element,Part) then begin
+  if FElementRoutes.SetElementPart(Group, Element, Part, MotionLayerIdentity(Index), True) then begin
     Invalidate;
     Exit;
   end;
@@ -979,7 +1097,7 @@ var
 begin
   Result := False;
   if not FElements.IndexToElementPartName(Index,Group,Element,Part) then Exit;
-  Result := FElementRoutes.IsElementPartVisible(Group,Element,Part);
+  Result := FElementRoutes.IsElementPartVisible(Group, Element, Part, MotionLayerIdentity(Index), True);
 end;
 
 

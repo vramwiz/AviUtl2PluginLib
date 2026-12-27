@@ -295,7 +295,9 @@ begin
   else
     i := FMsgs.IndexOfFrameSerifLayer(frame,layerTxt);
   if i = -1 then Exit;
-  FLbox.ItemIndex := i;
+  // 本文変更の読み戻しでも、同じ単独選択を解除して選び直すと一覧が再描画される。
+  if (FLbox.ItemIndex <> i) or (FLbox.SelCount <> 1) or not FLbox.Selected[i] then
+    FLbox.ItemIndex := i;
   FSelectMsg := FMsgs[i];
   FSelectMsg.SerifLayer := layerTxt;
   if layerWav <> -1 then FSelectMsg.WaveLayer := layerWav;
@@ -509,14 +511,14 @@ end;
 
 procedure TSerifSceneMsgPanel.ItemEnterPosNext;
 begin
-  FLbox.ItemEnterPosNext();
+  if not FLbox.ItemEnterPosNext then Exit;
   AviUtlSetValue();
   SaveDelayMsgs();
 end;
 
 procedure TSerifSceneMsgPanel.ItemEnterPosPrev;
 begin
-  FLbox.ItemEnterPosPrev();
+  if not FLbox.ItemEnterPosPrev then Exit;
   AviUtlSetValue();
   SaveDelayMsgs();
 end;

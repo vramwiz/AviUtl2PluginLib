@@ -394,19 +394,28 @@ procedure TSerifSceneMsgListBox.RefreshItemHeight(const Index: Integer;const aTe
 var
   Voice: string;
   H: Integer;
+  R: TRect;
 begin
-  if Index <> -1 then begin
-
-    DoRequestMeasure(Index,Voice);
-    // 高さを自前で再計算
-    H := CalcItemHeightInternal(Voice);
-
-    // キャッシュ更新
-    SetHeightCache(Index, H);
-    SendMessage(Handle, LB_SETITEMHEIGHT, Index, H);
+  if (Index < 0) or (Index >= Items.Count) then
+  begin
+    Invalidate;
+    Exit;
   end;
-  Invalidate;
 
+  DoRequestMeasure(Index, Voice);
+  H := CalcItemHeightInternal(Voice);
+  SetHeightCache(Index, H);
+  if SendMessage(Handle, LB_GETITEMHEIGHT, Index, 0) <> H then
+  begin
+    SendMessage(Handle, LB_SETITEMHEIGHT, Index, H);
+    Invalidate;
+  end
+  else
+  begin
+    // 行高が同じなら、背景消去を要求せず該当項目だけを再描画する。
+    R := ItemRect(Index);
+    Winapi.Windows.InvalidateRect(Handle, @R, False);
+  end;
 end;
 
 

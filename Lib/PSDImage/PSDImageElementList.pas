@@ -150,6 +150,7 @@ type
     // インデックス値に該当する大分類小分類を返す
 	    function IndexToElementPartName(const Index : Integer;var Element,Part : string) :  Boolean; overload;
 	    function IndexToElementPartName(const Index : Integer;var Group,Element,Part : string) :  Boolean; overload;
+    function FindNamedPartIndex(const Group, Element, Part: string): Integer;
     // 矩形が一致する大分類の元レイヤー名に '*' を付与する
     procedure ApplyElementStarsByMatchingBounds;
 
@@ -230,6 +231,19 @@ begin
   for i := 0 to Count - 1 do
     if SameText(Items[i].Group, Group) and SameText(Items[i].Name, Name) then
       Exit(Items[i]);
+end;
+
+function TPSDElementList.FindNamedPartIndex(const Group, Element, Part: string): Integer;
+begin
+  Result := 0;
+  for var I := 0 to Count - 1 do
+    if (Items[I].Group = Group) and (Items[I].Name = Element) then
+      for var J := 0 to Items[I].Parts.Count - 1 do
+        if Items[I].Parts[J].Name = Part then
+        begin
+          if Result <> 0 then Exit(0);
+          Result := Items[I].Parts[J].ElementPartIndex;
+        end;
 end;
 
 function TPSDElementList.IndexToElementPartName(const Index: Integer;  var Element, Part: string): Boolean;

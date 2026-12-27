@@ -5,7 +5,7 @@ interface
 uses
   Windows, Messages, SysUtils, Classes, Graphics, Controls, Forms, Dialogs,
   StdCtrls, ExtCtrls,Jpeg,PngImage,System.StrUtils,PsdImageDefine,
-  PsdImageFileStreamBuf,PsdImageBlend,PsdImageChannel,PsdImageLayer;
+  PsdImageFileStreamBuf,PsdImageBlend,PsdImageChannel,PsdImageLayer,System.JSON;
 
 type
   TPsdFileTreeVisibilityRule = class;
@@ -123,24 +123,40 @@ type
 	private
 		{ Private 宣言 }
     FFlipMode : Integer;
+    FNamedInput, FNamedBase, FNamedResult: string;
+    FLayoutFileName: string;
+    function NamePath(Tree: TPsdFileTree): string;
     function GetTrees(Index: Integer): TPsdFileTree;
     function GetVisibleString: string;
     procedure SetVisibleString(const Value: string);
 	public
 		{ Public 宣言 }
 		property Trees[Index: Integer] : TPsdFileTree read GetTrees ;default;
+    procedure Clear; override;
+    function MatchesLegacyVisibility(const Value: string): Boolean;
+    function ConvertLegacyVisibility(const Value: string): string;
+    function ExportLayerLayout: TJSONArray;
+    function GetNamedVisibility: string;
+    procedure ApplyNamedVisibility(const Value: string);
+    class function IsNamedVisibility(const Value: string): Boolean; static;
+    class function LegacyLayerCount(const Value: string): Integer; static;
+    class function LayerIdentity(Tree: TPsdFileTree): string; static;
+    property LayoutFileName: string read FLayoutFileName write FLayoutFileName;
     property VisibleString: string read GetVisibleString write SetVisibleString;
     property FlipMode : Integer read FFlipMode write FFlipMode;
 	end;
 
 
 
+function ReadPSDLayerLayout(const FileName: string; LayerCount: Integer): TJSONObject;
+procedure RememberPSDLayerLayout(const FileName: string; Layers: TJSONArray; Parts: TJSONObject);
+
 implementation
 
-{$IFDEF DEBUG}
 uses
-  PSDImageDebugLog;
-{$ENDIF}
+  System.Math, System.NetEncoding, System.ZLib, System.IOUtils, System.Hash,
+  System.Generics.Collections, AppFolderUtils
+  {$IFDEF DEBUG}, PSDImageDebugLog{$ENDIF};
 
 {$IFDEF DEBUG}
 const
@@ -695,6 +711,401 @@ const
   BASE64URL_TABLE: string =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
+const
+  LegacyNamedVisibilityPrefix = 'PSDNames1:';
+  NamedVisibilityPrefix = 'PSDNames2:';
+  MaxLayoutBytes = 16 * 1024 * 1024;
+
+class function TPsdFileTreeExs.IsNamedVisibility(const Value: string): Boolean;
+begin
+  Result := Value.StartsWith(NamedVisibilityPrefix) or
+    Value.StartsWith(LegacyNamedVisibilityPrefix);
+end;
+
+function LayoutPath(const FileName: string; LayerCount: Integer): string;
+var
+  Folder: string;
+begin
+  Result := '';
+  if (FileName = '') or (GetAppRootFolder = '') then Exit;
+  Folder := GetAppFolder('PSD\LayerLayouts');
+  if Folder = '' then Exit;
+  Result := TPath.Combine(Folder, THashSHA2.GetHashString(
+    AnsiLowerCase(ExpandFileName(FileName))) + '.' + IntToStr(LayerCount) + '.json');
+end;
+
+function ReadPSDLayerLayout(const FileName: string; LayerCount: Integer): TJSONObject;
+var
+  Path: string;
+  Stream: TFileStream;
+  Bytes: TBytes;
+  Data: TJSONValue;
+begin
+  Result := nil;
+  Path := LayoutPath(FileName, LayerCount);
+  if (Path = '') or not FileExists(Path) then Exit;
+  try
+    Stream := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
+    try
+      if Stream.Size > MaxLayoutBytes then Exit;
+      SetLength(Bytes, Stream.Size);
+      Stream.ReadBuffer(Bytes, Length(Bytes));
+    finally
+      Stream.Free;
+    end;
+    Data := TJSONObject.ParseJSONValue(Bytes, 0);
+    if Data is TJSONObject then Result := TJSONObject(Data) else Data.Free;
+  except
+    on E: EStreamError do Exit;
+    on E: EInOutError do Exit;
+  end;
+end;
+
+procedure RememberPSDLayerLayout(const FileName: string; Layers: TJSONArray; Parts: TJSONObject);
+var
+  Data: TJSONObject;
+  Bytes: TBytes;
+
+  procedure SaveLayout(LayerCount: Integer);
+  var
+    Path, Temp: string;
+    ID: TGUID;
+  begin
+    Path := LayoutPath(FileName, LayerCount);
+    if (Path = '') or FileExists(Path) or (CreateGUID(ID) <> 0) then Exit;
+    Temp := Path + GUIDToString(ID) + '.tmp';
+    try
+      try
+        TFile.WriteAllBytes(Temp, Bytes);
+        // Keep the first observed layout for each count across concurrent readers.
+        MoveFileEx(PChar(Temp), PChar(Path), MOVEFILE_WRITE_THROUGH);
+      except
+        on E: EStreamError do Exit;
+        on E: EInOutError do Exit;
+      end;
+    finally
+      System.SysUtils.DeleteFile(Temp);
+    end;
+  end;
+
+begin
+  if (Layers.Count = 0) or (GetAppRootFolder = '') then Exit;
+  Data := TJSONObject.Create;
+  try
+    Data.AddPair('layers', Layers.Clone as TJSONArray);
+    Data.AddPair('parts', Parts.Clone as TJSONObject);
+    Bytes := TEncoding.UTF8.GetBytes(Data.ToJSON);
+    if Length(Bytes) > MaxLayoutBytes then Exit;
+    SaveLayout(Layers.Count);
+    SaveLayout(0); // Baseline for old motion settings with no dress bitset.
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TPsdFileTreeExs.Clear;
+begin
+  FNamedInput := '';
+  FNamedBase := '';
+  FNamedResult := '';
+  inherited;
+end;
+
+function NamePathLayerType(Tree: TPsdFileTree): Integer;
+begin
+  Result := Tree.Layer.LayerType;
+  // Open and collapsed PSD folders use different section-divider values.
+  if Result = 2 then Result := 1;
+end;
+
+function TPsdFileTreeExs.NamePath(Tree: TPsdFileTree): string;
+var
+  Parent, Sibling: TPsdFileTree;
+  Siblings: TPsdFileTrees;
+  Name: string;
+  Ordinal, LayerType: Integer;
+begin
+  if Tree.Owners.Count = 0 then Exit('root');
+  Parent := TPsdFileTree(Tree.Owners.Last);
+  Siblings := TPsdFileTrees(Parent.Trees);
+  Name := Tree.Layer.Name;
+  LayerType := NamePathLayerType(Tree);
+  Ordinal := 0;
+  for var I := 0 to Siblings.Count - 1 do
+  begin
+    Sibling := Siblings[I];
+    if Sibling = Tree then Break;
+    if (Sibling.Layer.Name = Name) and
+       (NamePathLayerType(Sibling) = LayerType) then Inc(Ordinal);
+  end;
+  Result := NamePath(Parent) + '/' + IntToStr(LayerType) + ':' +
+    IntToStr(Ordinal) + ':' + IntToStr(Length(Name)) + ':' + Name;
+end;
+
+class function TPsdFileTreeExs.LayerIdentity(Tree: TPsdFileTree): string;
+var
+  Name, Bounds: string;
+begin
+  if (Tree = nil) or (Tree.Layer = nil) then Exit('');
+  if Tree.Owners.Count = 0 then Exit('root');
+  Name := Tree.Layer.SourceName;
+  if Name = '' then Name := Tree.Layer.Name;
+  if Tree.Layer.LayerID <> 0 then
+    Exit('id:' + UIntToStr(Tree.Layer.LayerID) + ':' + IntToStr(NamePathLayerType(Tree)) +
+      ':' + Name);
+  Bounds := '';
+  if (Tree.Layer.LayerType = 0) and (Tree.Layer.Channels.Count > 0) then
+    with Tree.Layer.Channels[0] do
+      Bounds := Format(':%d,%d,%d,%d', [Left, Top, Right, Bottom]);
+  Result := LayerIdentity(TPsdFileTree(Tree.Owners.Last)) + '/' +
+    IntToStr(NamePathLayerType(Tree)) + Bounds + ':' + IntToStr(Length(Name)) + ':' + Name;
+end;
+
+function UniqueLegacyNamePath(Tree: TPsdFileTree): Boolean;
+var
+  Parent, Sibling: TPsdFileTree;
+  Siblings: TPsdFileTrees;
+begin
+  if Tree.Owners.Count = 0 then Exit(True);
+  Parent := TPsdFileTree(Tree.Owners.Last);
+  Siblings := TPsdFileTrees(Parent.Trees);
+  for var I := 0 to Siblings.Count - 1 do
+  begin
+    Sibling := Siblings[I];
+    if (Sibling <> Tree) and (Sibling.Layer.Name = Tree.Layer.Name) and
+      (NamePathLayerType(Sibling) = NamePathLayerType(Tree)) then Exit(False);
+  end;
+  Result := UniqueLegacyNamePath(Parent);
+end;
+
+class function TPsdFileTreeExs.LegacyLayerCount(const Value: string): Integer;
+begin
+  Result := -1;
+  if Length(Value) < 5 then Exit;
+  for var C in Value do
+    if Pos(C, BASE64URL_TABLE) = 0 then Exit;
+  if Pos(Value[1], BASE64URL_TABLE) > 4 then Exit;
+  var N := (Pos(Value[2], BASE64URL_TABLE) - 1) or
+    ((Pos(Value[3], BASE64URL_TABLE) - 1) shl 6) or
+    ((Pos(Value[4], BASE64URL_TABLE) - 1) shl 12);
+  if (N > 0) and (Length(Value) = 4 + (N + 5) div 6) then Result := N;
+end;
+
+function TPsdFileTreeExs.MatchesLegacyVisibility(const Value: string): Boolean;
+begin
+  Result := LegacyLayerCount(Value) = Count;
+end;
+
+function TPsdFileTreeExs.ExportLayerLayout: TJSONArray;
+var
+  Keys: TArray<string>;
+  Occurrences: TDictionary<string, Integer>;
+begin
+  Result := TJSONArray.Create;
+  Occurrences := TDictionary<string, Integer>.Create;
+  try
+    SetLength(Keys, Count);
+    for var I := 0 to Count - 1 do
+    begin
+      Keys[I] := LayerIdentity(Trees[I]);
+      var Num: Integer;
+      Occurrences.TryGetValue(Keys[I], Num);
+      Occurrences.AddOrSetValue(Keys[I], Num + 1);
+    end;
+    for var I := 0 to Count - 1 do
+    begin
+      var Entry := TJSONArray.Create;
+      Result.AddElement(Entry);
+      Entry.Add(NamePath(Trees[I]));
+      if Occurrences[Keys[I]] = 1 then Entry.Add(Keys[I]) else Entry.Add('');
+    end;
+  finally
+    Occurrences.Free;
+  end;
+end;
+
+function EncodeNamedVisibility(Data: TJSONObject): string;
+var
+  PackedData: TBytes;
+begin
+  ZCompress(TEncoding.UTF8.GetBytes(Data.ToJSON), PackedData);
+  Result := NamedVisibilityPrefix + TNetEncoding.Base64URL.EncodeBytesToString(PackedData);
+end;
+
+function TPsdFileTreeExs.GetNamedVisibility: string;
+var
+  Data: TJSONObject;
+  Layout: TJSONArray;
+begin
+  Layout := ExportLayerLayout;
+  Data := TJSONObject.Create;
+  try
+    Data.AddPair('flip', TJSONNumber.Create(FFlipMode));
+    for var I := 0 to Count - 1 do
+    begin
+      var Key := TJSONArray(Layout.Items[I]).Items[1].Value;
+      if Key <> '' then Data.AddPair(Key, TJSONBool.Create(Trees[I].FVisible));
+    end;
+    Result := EncodeNamedVisibility(Data);
+  finally
+    Data.Free;
+    Layout.Free;
+  end;
+end;
+
+function TPsdFileTreeExs.ConvertLegacyVisibility(const Value: string): string;
+var
+  LayerCount: Integer;
+  Saved, Data: TJSONObject;
+  Layout: TJSONArray;
+begin
+  Result := Value;
+  LayerCount := LegacyLayerCount(Value);
+  if LayerCount < 0 then Exit;
+  Saved := ReadPSDLayerLayout(FLayoutFileName, LayerCount);
+  if Saved = nil then Exit;
+  try
+    if not (Saved.GetValue('layers') is TJSONArray) then Exit;
+    Layout := TJSONArray(Saved.GetValue('layers'));
+    if Layout.Count <> LayerCount then Exit;
+    Data := TJSONObject.Create;
+    try
+      Data.AddPair('flip', TJSONNumber.Create(Pos(Value[1], BASE64URL_TABLE) - 1));
+      for var I := 0 to LayerCount - 1 do
+      begin
+        if not (Layout.Items[I] is TJSONArray) then Exit;
+        var Entry := TJSONArray(Layout.Items[I]);
+        if Entry.Count <> 2 then Exit;
+        var Key := Entry.Items[1].Value;
+        if Key <> '' then
+          Data.AddPair(Key, TJSONBool.Create(((Pos(Value[5 + I div 6], BASE64URL_TABLE) - 1)
+            and ($20 shr (I mod 6))) <> 0));
+      end;
+      Result := EncodeNamedVisibility(Data);
+    finally
+      Data.Free;
+    end;
+  finally
+    Saved.Free;
+  end;
+end;
+
+function ReadNamedVisibility(const Value: string): TJSONValue;
+var
+  PackedData, Decoded: TBytesStream;
+  Unpacked: TDecompressionStream;
+  Buffer: array[0..8191] of Byte;
+  BytesRead: Integer;
+begin
+  Result := nil;
+  PackedData := TBytesStream.Create(TNetEncoding.Base64URL.DecodeStringToBytes(
+    Copy(Value, Pos(':', Value) + 1, MaxInt)));
+  try
+    Decoded := TBytesStream.Create;
+    try
+      Unpacked := TDecompressionStream.Create(PackedData);
+      try
+        repeat
+          BytesRead := Unpacked.Read(Buffer, SizeOf(Buffer));
+          if Decoded.Size + BytesRead > MaxLayoutBytes then Exit;
+          Decoded.WriteBuffer(Buffer, BytesRead);
+        until BytesRead = 0;
+        Result := TJSONObject.ParseJSONValue(TEncoding.UTF8.GetString(
+          Decoded.Bytes, 0, Decoded.Size));
+      finally
+        Unpacked.Free;
+      end;
+    finally
+      Decoded.Free;
+    end;
+  finally
+    PackedData.Free;
+  end;
+end;
+
+procedure TPsdFileTreeExs.ApplyNamedVisibility(const Value: string);
+var
+  Base, Encoded, Key: string;
+  Data, Flag: TJSONValue;
+  Saved: TJSONObject;
+  Layout, Current: TJSONArray;
+  Named1: Boolean;
+  Flip: Integer;
+begin
+  Base := GetVisibleString;
+  if (Value = FNamedInput) and (Base = FNamedBase) then
+  begin
+    SetVisibleString(FNamedResult);
+    Exit;
+  end;
+
+  Encoded := Value;
+  if not IsNamedVisibility(Encoded) then Encoded := ConvertLegacyVisibility(Value);
+  if not IsNamedVisibility(Encoded) then
+  begin
+    FNamedInput := Value;
+    FNamedBase := Base;
+    FNamedResult := Base;
+    Exit;
+  end;
+  try
+    Data := ReadNamedVisibility(Encoded);
+  except
+    on EZDecompressionError do Exit;
+  end;
+  try
+    if not (Data is TJSONObject) then Exit;
+    if not TJSONObject(Data).TryGetValue<Integer>('flip', Flip) or
+      (Flip < 0) or (Flip > 3) then Exit;
+    Named1 := Encoded.StartsWith(LegacyNamedVisibilityPrefix);
+    Saved := nil;
+    Current := ExportLayerLayout;
+    try
+      Layout := nil;
+      if Named1 then
+      begin
+        Saved := ReadPSDLayerLayout(FLayoutFileName, TJSONObject(Data).Count - 1);
+        if (Saved <> nil) and (Saved.GetValue('layers') is TJSONArray) then
+          Layout := TJSONArray(Saved.GetValue('layers'));
+      end;
+      // Convert ordinal paths using the original layout before matching current nodes.
+      if Layout <> nil then
+        for var I := 0 to Layout.Count - 1 do
+          if Layout.Items[I] is TJSONArray then
+          begin
+            var Entry := TJSONArray(Layout.Items[I]);
+            if Entry.Count <> 2 then Continue;
+            Key := Entry.Items[1].Value;
+            Flag := TJSONObject(Data).GetValue(Entry.Items[0].Value);
+            if (Key <> '') and (Flag is TJSONBool) then
+              TJSONObject(Data).AddPair(Key, TJSONBool.Create(TJSONBool(Flag).AsBoolean));
+          end;
+      FFlipMode := Flip;
+      for var I := 0 to Count - 1 do
+      begin
+        if Named1 and (Layout = nil) then
+        begin
+          if not UniqueLegacyNamePath(Trees[I]) then Continue;
+          Key := NamePath(Trees[I]);
+        end
+        else
+          Key := TJSONArray(Current.Items[I]).Items[1].Value;
+        if Key = '' then Continue;
+        Flag := TJSONObject(Data).GetValue(Key);
+        if Flag is TJSONBool then Trees[I].FVisible := TJSONBool(Flag).AsBoolean;
+      end;
+    finally
+      Saved.Free;
+      Current.Free;
+    end;
+    FNamedInput := Value;
+    FNamedBase := Base;
+    FNamedResult := GetVisibleString;
+  finally
+    Data.Free;
+  end;
+end;
+
 function TPsdFileTreeExs.GetVisibleString: string;
 var
   i, bitIndex, charIndex, count: Integer;
@@ -788,6 +1199,7 @@ begin
     bits[i] := DecodeTable[Value[valIndex + i]];
 
   // 6bit展開して反映（安全範囲のみ）
+  if Length(bits) < (Min(cnt, Self.Count) + 5) div 6 then Exit;
   for i := 0 to cnt - 1 do
   begin
     if i >= Self.Count then
