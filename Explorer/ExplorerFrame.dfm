@@ -92,10 +92,10 @@ object FrameExplorer: TFrameExplorer
     TabOrder = 3
     object PanelFavorite: TDarkPanel
       Left = 1
-      Top = 130
+      Top = 1
       Width = 638
-      Height = 129
-      Align = alTop
+      Height = 127
+      Align = alClient
       TabOrder = 0
     end
     object PanelTree: TDarkPanel
@@ -106,6 +106,7 @@ object FrameExplorer: TFrameExplorer
       Align = alTop
       Constraints.MinHeight = 129
       TabOrder = 1
+      Visible = False
     end
   end
   object TimerDandD: TTimer

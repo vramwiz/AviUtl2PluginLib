@@ -6,7 +6,7 @@ uses
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Variants, System.Classes,
   Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.Dialogs,ExplorerFolderList,
   ExplorerListView, ExplorerHist,ListViewRTTI, Vcl.ExtCtrls, System.ImageList, Vcl.ImgList,
-  Vcl.ComCtrls, Vcl.ToolWin,ExplorerFileList, Vcl.Menus,ToolbarButtons;
+  Vcl.ComCtrls, Vcl.ToolWin,ExplorerFileList, Vcl.Menus,ToolbarButtons,ToolbarIcon;
 
 type TFrameExplorerListViewListClick   = procedure(Sender : TObject; Item : TExplorerFileItem) of object;
 type TFrameExplorerListViewFolderOpen   = procedure(Sender : TObject; AFolder : string) of object;
@@ -38,6 +38,7 @@ type
     FToolBar          : TToolbarButtons;            // 独自ツールバー
     FFolder           : string;                     // 表示中のフォルダ
     FStyle            : Integer;                    // 表示中のスタイル
+    FStyleButtons     : array[0..3] of TToolbarIconItem;
     FFolders          : TExplorerFolderList;        // 管理するフォルダリスト
     FExplorer         : TExplorerListViewBase;      // エクスプローラー風表示リスト
     FPictureZoomIndex : Integer;
@@ -56,6 +57,7 @@ type
 
     procedure ViewList;
     procedure ViewFolder(Style : Integer);
+    procedure ItemDelete;
 
     procedure FolderStyle(Style : Integer);
     procedure FolderPicture;
@@ -68,6 +70,7 @@ type
     function GetFileItem(AStyle,Index : Integer) : TExplorerFileItem;
 
     procedure OnExplorerClick(Sender: TObject);
+    procedure OnExplorerRefreshSelection(Sender: TObject; Item: TExplorerFileItem);
     procedure ZoomChange(Sender : TObject;ZoomIndex : Integer);
   protected
     procedure DoListClick( Item : TExplorerFileItem);virtual;
@@ -90,7 +93,7 @@ type
 
     property Explorer : TExplorerListViewBase read FExplorer;
 
-    // クリックイベント
+    // ファイル選択を通知する。選択がなくなったときはItem=nil。
     property OnListClick: TFrameExplorerListViewListClick  read FOnListClick write FOnListClick;
     property OnFolderOpen : TFrameExplorerListViewFolderOpen read FOnFolderOpen write FOnFolderOpen;
     // 画像音楽エリアス表示切り替えイベント
@@ -157,7 +160,13 @@ var
   expSound : TExplorerListViewSound;
   expAlias : TExplorerListViewAlias;
 begin
-  if FExplorer <> nil then FreeAndNil(FExplorer);                 // 一度エクスプローラーを削除
+  if FExplorer <> nil then
+  begin
+    // 一覧が持つファイルを破棄する前に設定欄との関連付けを解除する。
+    DoListClick(nil);
+    FreeAndNil(FExplorer);
+  end;
+  FStyle := Style;
   case Style of                                                   // スタイルによって種類を変える
     1 :   begin
             expPicture := TExplorerListViewPicture.Create(Self);
@@ -193,6 +202,7 @@ begin
   FExplorer.Parent := PanelExplorer;
   FExplorer.Align := alClient;
   FExplorer.OnClick := OnExplorerClick;
+  FExplorer.OnRefreshSelection := OnExplorerRefreshSelection;
   FExplorer.PopupMenu := MenuPop;
 
   case Style of
@@ -215,11 +225,10 @@ var
   Folder : string;
   Item : TExplorerFolderItem;
 begin
-  Folder := IncludeTrailingPathDelimiter(FHist.FolderName);
+  Folder := ExcludeTrailingPathDelimiter(FHist.FolderName);
   Style := FHist.Style;
-  if (Folder = FFolder) and (Style = FStyle) then Exit; // 表示中の状態と一致なら表示しない
-  FFolder := ExcludeTrailingPathDelimiter(Folder);
-  FStyle := Style;
+  if (FExplorer <> nil) and SameText(Folder, FFolder) and (Style = FStyle) then Exit;
+  FFolder := Folder;
   i := FFolders.IndexOfFolderName(FFolder);
   if i = -1 then begin
     Item := FFolders.AddNew();
@@ -242,17 +251,11 @@ end;
 
 
 procedure TFrameExplorerListView.ShowStyle;
+var
+  Index: Integer;
 begin
-  FToolBar.Items[6].Down := False;           // 選択中のアイコンを解除
-  FToolBar.Items[7].Down := False;
-  FToolBar.Items[8].Down := False;
-  FToolBar.Items[9].Down := False;
-  case FStyle of                         // フォルダの表示スタイルに合わせてアイコンを選択中に
-    0 : FToolBar.Items[6].Down := True;
-    1 : FToolBar.Items[7].Down := True;
-    2 : FToolBar.Items[8].Down := True;
-    3 : FToolBar.Items[9].Down := True;
-  end;
+  for Index := Low(FStyleButtons) to High(FStyleButtons) do
+    FStyleButtons[Index].Down := Index = FStyle;
 end;
 
 procedure TFrameExplorerListView.ShowToolBar;
@@ -260,7 +263,7 @@ begin
   if FExplorer = nil then Exit;
 
   if FToolBar.Tag = 0 then begin
-    FToolBar.AddIcon('削除',2,FExplorer.ItemDelete);
+    FToolBar.AddIcon('削除',2,ItemDelete);
     FToolBar.AddIcon('貼り付け',5,FExplorer.ItemPaste);
     FToolBar.AddSeparator;
     FToolBar.AddIcon('上に移動',3,FExplorer.ItemUp);
@@ -268,10 +271,10 @@ begin
     FToolBar.AddSeparator;
     FToolBar.AddIcon('お気に入りに登録',10,FolderFavorite);
     FToolBar.AddSeparator;
-    FToolBar.AddIcon('通常フォルダとして設定'    ,6,FolderNormal);
-    FToolBar.AddIcon('画像フォルダとして設定'    ,7,FolderPicture);
-    FToolBar.AddIcon('音楽フォルダとして設定'    ,8,FolderSound);
-    FToolBar.AddIcon('エリアスフォルダとして設定',9,FolderAlias);
+    FStyleButtons[0] := FToolBar.AddIcon('通常フォルダとして設定', 6, FolderNormal);
+    FStyleButtons[1] := FToolBar.AddIcon('画像フォルダとして設定', 7, FolderPicture);
+    FStyleButtons[2] := FToolBar.AddIcon('音楽フォルダとして設定', 8, FolderSound);
+    FStyleButtons[3] := FToolBar.AddIcon('エリアスフォルダとして設定', 9, FolderAlias);
     FToolBar.Tag := 1;
   end;
 
@@ -380,11 +383,31 @@ begin
 end;
 
 procedure TFrameExplorerListView.FolderStyle(Style: Integer);
+var
+  SelectedFile: TExplorerFileItem;
+  FileName: string;
+  Index: Integer;
 begin
-  FStyle := Style;
+  if (FExplorer = nil) or (Style = FStyle) then Exit;
+
+  SelectedFile := GetSelectItem;
+  if SelectedFile <> nil then
+    FileName := SelectedFile.FileName;
+
   ViewFolder(Style);
   ShowStyle;
   DoStyleChange(Style);
+  if FileName = '' then Exit;
+
+  // 種別変更後も同じファイルが一覧にあれば選択と設定欄を復元する。
+  for Index := 0 to FExplorer.Items.Count - 1 do
+    if SameFileName(FExplorer.FileNames[Index], FileName) then
+    begin
+      FExplorer.ItemIndex := Index;
+      FExplorer.Items[Index].MakeVisible(False);
+      DoListClick(GetSelectItem);
+      Break;
+    end;
 end;
 
 function TFrameExplorerListView.GetFileItem(AStyle,Index: Integer): TExplorerFileItem;
@@ -409,9 +432,14 @@ begin
   Result := GetFileItem(FStyle,i);
 end;
 
+procedure TFrameExplorerListView.ItemDelete;
+begin
+  if FExplorer <> nil then FExplorer.ItemDelete;
+end;
+
 procedure TFrameExplorerListView.MenuDeleteClick(Sender: TObject);
 begin
-  FExplorer.ItemDelete;
+  ItemDelete;
 end;
 
 procedure TFrameExplorerListView.MenuItemDownClick(Sender: TObject);
@@ -430,18 +458,12 @@ begin
 end;
 
 procedure TFrameExplorerListView.OnExplorerClick(Sender: TObject);
-var
-  i : Integer;
-  Item : TExplorerFileItem;
 begin
-  if FExplorer = nil then Exit;
-  i := FExplorer.ItemIndex;
-  if i = -1  then Exit;
+  DoListClick(GetSelectItem);
+end;
 
-  Item := GetFileItem(FStyle,i);
-  //Item := TExplorerFileItem(FExplorer.Files[i]);
-  if Item = nil  then Exit;
-
+procedure TFrameExplorerListView.OnExplorerRefreshSelection(Sender: TObject; Item: TExplorerFileItem);
+begin
   DoListClick(Item);
 end;
 

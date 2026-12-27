@@ -10,12 +10,14 @@ uses
 
 
 type TExplorerListViewZoomChangeEvent = procedure(Sender : TObject;ZoomIndex : Integer) of object;
+type TExplorerListViewRefreshSelectionEvent = procedure(Sender: TObject; Item: TExplorerFileItem) of object;
 
 type
   TExplorerListViewBase = class(TListViewThumbnail)
   private
     FDialog        : TFormConfirmDialog;     // 独自ダイアログ
     FOnZoomChange: TExplorerListViewZoomChangeEvent;
+    FOnRefreshSelection: TExplorerListViewRefreshSelectionEvent;
     procedure SetZoomIndex(const Value: Integer);
   protected
 
@@ -41,6 +43,8 @@ type
     property FileNames[Index : Integer] : string read GetFileNames write SetFileNames;
     // 拡大率変更イベント
     property OnZoomChange : TExplorerListViewZoomChangeEvent read FOnZoomChange write FOnZoomChange;
+    property OnRefreshSelection: TExplorerListViewRefreshSelectionEvent
+      read FOnRefreshSelection write FOnRefreshSelection;
   end;
 
 
@@ -57,6 +61,7 @@ type                                // <T: TListBoxRTTIItem, constructor> = clas
     procedure FolderScan(const Folder : string;AFolders : TStringList);
     procedure SyncFolderFiles;
     procedure RebuildItems;
+    procedure RefreshFolderFiles;
 
     procedure OnWatchAdd(Sender: TObject; const FileNames: TStringList);
     procedure OnWatchDel(Sender: TObject; const FileNames: TStringList);
@@ -209,6 +214,58 @@ begin
 end;
 
 
+procedure TExplorerListView<T>.RefreshFolderFiles;
+var
+  PreviousIndex, NewIndex: Integer;
+  SelectedFile: string;
+  PreviousBounds, CurrentBounds: TRect;
+  HadItems, SelectionWasVisible: Boolean;
+begin
+  if FFiles = nil then Exit;
+
+  PreviousIndex := ItemIndex;
+  HadItems := ListView_GetItemRect(Handle, 0, PreviousBounds, LVIR_BOUNDS);
+  SelectionWasVisible := False;
+  if PreviousIndex >= 0 then
+  begin
+    SelectedFile := FileNames[PreviousIndex];
+    SelectionWasVisible := ClientRect.IntersectsWith(Items[PreviousIndex].DisplayRect(drBounds));
+  end;
+
+  Items.BeginUpdate;
+  try
+    // ファイル一覧を同期する前に設定欄での参照を解除する。
+    if Assigned(OnRefreshSelection) then OnRefreshSelection(Self, nil);
+    SyncFolderFiles;
+    RebuildItems;
+    FFiles.SaveToFile();
+
+    NewIndex := -1;
+    if (PreviousIndex >= 0) and (Items.Count > 0) then
+    begin
+      NewIndex := FFiles.IndexOfFileName(SelectedFile);
+      if NewIndex = -1 then
+      begin
+        NewIndex := PreviousIndex;
+        if NewIndex >= Items.Count then NewIndex := Items.Count - 1;
+        SelectionWasVisible := True;
+      end;
+      ItemIndex := NewIndex;
+      if Assigned(OnRefreshSelection) then OnRefreshSelection(Self, FFiles[NewIndex]);
+    end;
+
+    // 先頭項目の座標差で、リスト表示とサムネイル表示のスクロールを戻す。
+    if HadItems and ListView_GetItemRect(Handle, 0, CurrentBounds, LVIR_BOUNDS) then
+      ListView_Scroll(Handle, CurrentBounds.Left - PreviousBounds.Left,
+        CurrentBounds.Top - PreviousBounds.Top);
+    if SelectionWasVisible and (NewIndex >= 0) then
+      Items[NewIndex].MakeVisible(False);
+  finally
+    Items.EndUpdate;
+  end;
+end;
+
+
 procedure TExplorerListView<T>.ItemUp;
 var
   i: Integer;
@@ -288,25 +345,19 @@ end;
 // 追加イベント時の既定動作として一覧全体を再同期する。
 procedure TExplorerListView<T>.DoWatchAdd(const FileNames: TStringList);
 begin
-  SyncFolderFiles;
-  RebuildItems;
-  FFiles.SaveToFile();
+  RefreshFolderFiles;
 end;
 
 // 更新イベント時の既定動作として一覧全体を再同期する。
 procedure TExplorerListView<T>.DoWatchChg(const FileNames: TStringList);
 begin
-  SyncFolderFiles;
-  RebuildItems;
-  FFiles.SaveToFile();
+  RefreshFolderFiles;
 end;
 
 // 削除イベント時の既定動作として一覧全体を再同期する。
 procedure TExplorerListView<T>.DoWatchDel(const FileNames: TStringList);
 begin
-  SyncFolderFiles;
-  RebuildItems;
-  FFiles.SaveToFile();
+  RefreshFolderFiles;
 end;
 
 
@@ -464,9 +515,9 @@ var
 begin
   i := ItemIndex;
   if i = -1 then Exit;
-  if FDialog.Execute('削除しますか？') <> mrOk then Exit;
   FileName := FileNames[i];
   if FileName = '' then Exit;
+  if FDialog.Execute('削除しますか？') <> mrOk then Exit;
   if not FileExists(FileName) then Exit;
 
   Attr := Winapi.Windows.GetFileAttributes(PChar(FileName));

@@ -63,7 +63,7 @@ type
     FShowed         : Boolean;
 
     procedure HistAddFolder(AFolder : string);
-    procedure ShowConfig;
+    procedure ShowConfig(FileItem: TExplorerFileItem);
 
     procedure OnToolBarChange(Sender: TObject; Index: Integer);
     procedure OnHistClick(Sender : TObject;const FolderName : string);
@@ -104,6 +104,9 @@ implementation
 uses AppFolderUtils,Winapi.ShlObj,Winapi.KnownFolders,Winapi.ActiveX,
      AviUtl2StyleColors,ExplorerListPicture,ExplorerListSound,ExplorerListAlias,
      ExplorerListNormal;
+
+type
+  TExplorerConfigListView = class(TListViewRTTI);
 
 { TFrameExplorer }
 
@@ -159,7 +162,7 @@ begin
   FPaneConfig.ListView.ItemHeight := 24;
   FPaneConfig.ListViewColor := A2SCListViewBackground;
   FPaneConfig.OnChange := OnConfigChange;
-
+  Splitter1.Visible := False;
 end;
 
 destructor TFrameExplorer.Destroy;
@@ -245,29 +248,34 @@ begin
 
 end;
 
-procedure TFrameExplorer.ShowConfig;
+procedure TFrameExplorer.ShowConfig(FileItem: TExplorerFileItem);
 var
-  Style : Integer;
-  FileItem : TExplorerFileItem;
-  lv : TListViewRTTI;
+  ListView: TListViewRTTI;
 begin
-  FileItem := FFrameExplorer.GetSelectItem;
-  if FileItem = nil then Exit;
+  ListView := FPaneConfig.ListView;
+  TExplorerConfigListView(ListView).EditChancel;
+  ListView.Clear;
 
-  Style := FFrameFavorite.GetItemStyle;
-  if Style > 0 then begin
-    lv := FPaneConfig.ListView;
-    lv.Clear;
-    case Style of
-      1 :  ExplorerConfigPictureShow(lv,FileItem);   // 画像用設定画面
-      2 :  ExplorerConfigSoundShow(lv,FileItem);     // 音声用設定画面
-      3 :  ExplorerConfigAliasShow(lv,FileItem);     // エリアス用設定画面
-    end;
-    FPaneConfig.ShowConfig(FileItem);
-    lv.FixedWidth := 120;
-    PanelConfig.Visible := True;
-    Splitter1.Top := PanelConfig.Top - Splitter1.Height -1;
+  // 現在選択しているファイルの種類から設定欄を作る。
+  if FileItem is TExplorerFileSoundItem then
+    ExplorerConfigSoundShow(ListView, FileItem)
+  else if FileItem is TExplorerFilePicturelItem then
+    ExplorerConfigPictureShow(ListView, FileItem)
+  else if FileItem is TExplorerFileAliasItem then
+    ExplorerConfigAliasShow(ListView, FileItem)
+  else
+  begin
+    FPaneConfig.ShowConfig(nil);
+    Splitter1.Visible := False;
+    PanelConfig.Visible := False;
+    Exit;
   end;
+
+  FPaneConfig.ShowConfig(FileItem);
+  ListView.FixedWidth := 120;
+  PanelConfig.Visible := True;
+  Splitter1.Top := PanelConfig.Top - Splitter1.Height - 1;
+  Splitter1.Visible := True;
 end;
 
 
@@ -359,7 +367,7 @@ end;
 procedure TFrameExplorer.OnExplorerClick(Sender: TObject;
   Item: TExplorerFileItem);
 begin
-  ShowConfig;
+  ShowConfig(Item);
 end;
 
 procedure TFrameExplorer.OnExplorerDataChange(Sender: TObject);
@@ -399,7 +407,6 @@ var
   i : Integer;
   Hist : TExplorerHistItem;
 begin
-  PanelConfig.Visible := False;
   TimerDandD.Enabled := False;
   FDandDDisable := True;
   TimerDandD.Enabled := True;
@@ -436,7 +443,6 @@ var
   FolderName : string;
   Hist : TExplorerHistItem;
 begin
-  PanelConfig.Visible := False;
   TimerDandD.Enabled := False;
   FDandDDisable := True;
   TimerDandD.Enabled := True;
@@ -470,14 +476,14 @@ end;
 
 procedure TFrameExplorerBound.FrameToSelf(AFrame: TFrame);
 begin
-  FPanelHistHeight   := TFrameExplorer(AFrame).PanelFavorite.Height;
+  FPanelHistHeight   := TFrameExplorer(AFrame).PanelEdit.Height;
   FPanelConfigHeight := TFrameExplorer(AFrame).PanelConfig.Height;
   FPictureZoomIndex := TFrameExplorer(AFrame).FFrameExplorer.PictureZoomIndex;
 end;
 
 procedure TFrameExplorerBound.SelfToFrame(AFrame: TFrame);
 begin
-  if FPanelHistHeight <> 0 then TFrameExplorer(AFrame).PanelFavorite.Height :=  FPanelHistHeight;
+  if FPanelHistHeight <> 0 then TFrameExplorer(AFrame).PanelEdit.Height :=  FPanelHistHeight;
   if FPanelConfigHeight <> 0 then TFrameExplorer(AFrame).PanelConfig.Height :=  FPanelConfigHeight;
   TFrameExplorer(AFrame).FFrameExplorer.PictureZoomIndex := FPictureZoomIndex;
 end;
