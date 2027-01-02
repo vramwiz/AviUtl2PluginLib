@@ -36,7 +36,8 @@ type
     sctOutline,
     sctShadow,
     sctBlur,
-    sctOuterOutline
+    sctOuterOutline,
+    sctSync
   );
 
   // 不透明度トラックで編集する文字装飾の対象。
@@ -45,7 +46,8 @@ type
     sotOutline,
     sotShadow,
     sotBlur,
-    sotOuterOutline
+    sotOuterOutline,
+    sotSync
   );
 
   TFormSerifDrawSettings = class(TForm)
@@ -84,6 +86,9 @@ type
     FDecorationPresetComboBox: TComboBox;
     FEmotionColorComboBox: TComboBox;
     FEmotionColorTargets: TArray<string>;
+    FSyncColorSourceComboBox: TComboBox;
+    FAnimationSyncColor: Cardinal;
+    FToolbarSyncColor: TFormattingToolbarButton;
     FColorSnapshots: TArray<TSerifDrawSnapshot>;
     FDirect2DEnabled: Boolean;
     FDraggingPan: Boolean;
@@ -241,6 +246,12 @@ type
     procedure LoadSelectedStyle;
     function SelectedTextStyle: TSerifDrawLayerStyle;
     function SelectedColorStyle: TSerifDrawLayerStyle;
+    function SelectedSyncRoleName: string;
+    function SelectedSyncColor: Cardinal;
+    function SyncColorEditSource: TSerifDrawSyncColorSource;
+    function CanEditSelectedSyncColor: Boolean;
+    procedure SyncColorSourceChange(Sender: TObject);
+    procedure UpdateSyncColorControls;
     function SelectedEmotionColorTarget: string;
     procedure ApplySelectedColorStyle(const AStyle: TSerifDrawLayerStyle; const AIsFillColor: Boolean);
     procedure LoadEmotionColorTargets;
@@ -260,6 +271,8 @@ type
     function PreviewLayoutRect: TRect;
     function PaintPreviewDirect2D: Boolean;
     procedure PaintPreviewGdi;
+    procedure ApplyPreviewSyncHighlight(const ARequest: TTextRenderRequest;
+      const AImage: TTextRenderImage);
     procedure RenderSelectedPreview(const ARenderCompanion: Boolean = True);
     procedure SetPreviewCursor(const AMode: TSerifPreviewDragMode);
     procedure UpdateDraggedStyle(const AFontSize, ALineSpacing,
@@ -287,7 +300,7 @@ type
     procedure Resize; override;
   public
     // 設定一式を通知や保存を発生させずに画面へ読み込む。
-    procedure LoadSettings(const ASettings: TSerifDrawSettings);
+    procedure LoadSettings(const ASettings: TSerifDrawSettings; AAnimationSyncColor: Cardinal = 0);
     // 受信済みセリフを置き換え、現在の選択とプレビュー候補を更新する。
     procedure SetSnapshots(const ASnapshots: TArray<TSerifDrawSnapshot>);
     // 幅×高さ×4バイトのRGBA画像をプレビュー背景としてコピーする。
@@ -302,6 +315,7 @@ type
 implementation
 
 uses
+  PluginFilterSerifDrawSyncHighlight,
   System.Math,
   System.UITypes,
   PluginFilterSerifDrawDebugLog,
@@ -432,6 +446,17 @@ begin
   FEmotionColorComboBox.Visible := False;
   FEmotionColorComboBox.OnChange := EmotionColorTargetChange;
 
+  FSyncColorSourceComboBox := TSerifDrawDarkComboBox.Create(Self);
+  FSyncColorSourceComboBox.Name := 'SyncColorSourceComboBox';
+  FSyncColorSourceComboBox.Parent := ColorPanel;
+  FSyncColorSourceComboBox.Hint := '色変えで使用する同期色の参照先';
+  FSyncColorSourceComboBox.ShowHint := True;
+  FSyncColorSourceComboBox.Items.Add('共通の固定色');
+  FSyncColorSourceComboBox.Items.Add('キャラの基準色');
+  FSyncColorSourceComboBox.Items.Add('選択中の配役に指定');
+  FSyncColorSourceComboBox.Visible := False;
+  FSyncColorSourceComboBox.OnChange := SyncColorSourceChange;
+
   FDecorationPresetComboBox := TSerifDrawDarkComboBox.Create(Self);
   FDecorationPresetComboBox.Name := 'DecorationPresetComboBox';
   FDecorationPresetComboBox.Parent := ColorPanel;
@@ -527,7 +552,13 @@ begin
   if FColorPresetSearch <> nil then
   begin
     SettingsBottom := Margin;
-    if FEmotionColorComboBox.Visible then
+    if FSyncColorSourceComboBox.Visible then
+    begin
+      FSyncColorSourceComboBox.SetBounds(Margin, SettingsBottom,
+        ColorPanel.ClientWidth - Margin * 2, FSyncColorSourceComboBox.Height);
+      Inc(SettingsBottom, FSyncColorSourceComboBox.Height + Gap);
+    end
+    else if FEmotionColorComboBox.Visible then
     begin
       FEmotionColorComboBox.SetBounds(Margin, SettingsBottom,
         ColorPanel.ClientWidth - Margin * 2, FEmotionColorComboBox.Height);
@@ -597,7 +628,8 @@ begin
     FOpacityTrack.SetBounds(Margin, OpacityTop,
       Max(Extent, ColorPanel.ClientWidth - Margin * 2), Extent);
     SelectorTop := OpacityTop - Gap - Extent;
-    FColorTargetToolbar.ButtonExtent := Extent;
+    FColorTargetToolbar.ButtonExtent := Min(Extent, Max(1,
+      (ColorPanel.ClientWidth - Margin * 2) div Max(1, FColorTargetToolbar.ItemCount)));
     FColorTargetToolbar.SetBounds(Margin, SelectorTop,
       Max(Extent, ColorPanel.ClientWidth - Margin * 2), Extent);
   end;
@@ -649,6 +681,9 @@ begin
     'ぼかし色の透明度と色', tbgBlurColor, Ord(sotBlur));
   FToolbarOpacityBlur := FToolbarBlurColor;
   FToolbarBlurColor.HasAccentColor := True;
+  FToolbarSyncColor := FColorTargetToolbar.AddToggleButton(
+    '同期色（色変え）', tbgSyncColor, Ord(sotSync));
+  FToolbarSyncColor.HasAccentColor := True;
 end;
 
 procedure TFormSerifDrawSettings.CreateOpacityTargetToolbar;
@@ -1392,6 +1427,12 @@ begin
   FFrameDragHit := sdfhNone;
   TControlAccess(PreviewPaintBox).MouseCapture := False;
   PreviewPaintBox.Cursor := crDefault;
+  if (AMode = sdemFrame) and (FColorTarget = sctSync) then
+  begin
+    FColorTarget := sctText;
+    FOpacityTarget := sotText;
+  end;
+  UpdateSyncColorControls;
   if AMode = sdemFrame then
   begin
     UpdatePlacementButton;
@@ -1474,13 +1515,14 @@ begin
 end;
 
 procedure TFormSerifDrawSettings.LoadSettings(
-  const ASettings: TSerifDrawSettings);
+  const ASettings: TSerifDrawSettings; AAnimationSyncColor: Cardinal);
 var
   Kind: TSerifDrawFrameKind;
   Layer: Integer;
   RoleName: string;
 begin
   FSettings := ASettings;
+  FAnimationSyncColor := AAnimationSyncColor;
   Kind := TSerifDrawFrameKind(FSettings.FrameKind);
   if Length(FSnapshots) > 0 then
   begin
@@ -1674,10 +1716,29 @@ end;
 
 procedure TFormSerifDrawSettings.ApplySelectedColor(const AColor: TColor);
 var
-  Argb: Cardinal;
+  Argb, RgbValue: Cardinal;
   Color: TColor;
   Style: TSerifDrawLayerStyle;
 begin
+  Color := ColorToRGB(AColor);
+  RgbValue := (Cardinal(GetRValue(Color)) shl 16) or
+    (Cardinal(GetGValue(Color)) shl 8) or Cardinal(GetBValue(Color));
+  if FColorTarget = sctSync then
+  begin
+    if not CanEditSelectedSyncColor then Exit;
+    Argb := $FF000000 or RgbValue;
+    case SyncColorEditSource of
+      scsFixed: FSettings.FixedSyncColor := Argb;
+      scsRole:
+        begin
+          FSettings.SetRoleSyncColor(SelectedSyncRoleName, Argb);
+          FSettings.SyncColorSource := scsRole;
+        end;
+    end;
+    UpdateToolbarColorAccents;
+    RenderSelectedPreview(IsRoleNameEditorActive);
+    Exit;
+  end;
   if FColorTarget = sctText then
     Style := SelectedColorStyle
   else
@@ -1690,10 +1751,7 @@ begin
     sctShadow: Argb := Style.ShadowColor;
     sctBlur: Argb := Style.BlurColor;
   end;
-  Color := ColorToRGB(AColor);
-  Argb := (Argb and $FF000000) or
-    (Cardinal(GetRValue(Color)) shl 16) or
-    (Cardinal(GetGValue(Color)) shl 8) or Cardinal(GetBValue(Color));
+  Argb := (Argb and $FF000000) or RgbValue;
   case FColorTarget of
     sctText: Style.FillColor := Argb;
     sctOutline: Style.OutlineColor := Argb;
@@ -1712,10 +1770,13 @@ end;
 
 procedure TFormSerifDrawSettings.ColorTargetExecute(Sender: TObject;
   Button: TFormattingToolbarButton);
+var
+  WasSync: Boolean;
 begin
   if (Button = nil) or (Button.Tag < Ord(Low(TSerifDrawOpacityTarget))) or
     (Button.Tag > Ord(High(TSerifDrawOpacityTarget))) then
     Exit;
+  WasSync := FColorTarget = sctSync;
   FOpacityTarget := TSerifDrawOpacityTarget(Button.Tag);
   case FOpacityTarget of
     sotText: FColorTarget := sctText;
@@ -1723,9 +1784,79 @@ begin
     sotOuterOutline: FColorTarget := sctOuterOutline;
     sotShadow: FColorTarget := sctShadow;
     sotBlur: FColorTarget := sctBlur;
+    sotSync: FColorTarget := sctSync;
   end;
+  UpdateSyncColorControls;
   UpdateTransparencyTracks;
-  UpdateColorPicker;
+  UpdateToolbarColorAccents;
+  if WasSync <> (FColorTarget = sctSync) then
+    RenderSelectedPreview(IsRoleNameEditorActive);
+end;
+
+function TFormSerifDrawSettings.SelectedSyncRoleName: string;
+begin
+  Result := '';
+  if (FSelectedSnapshotIndex >= 0) and (FSelectedSnapshotIndex < Length(FSnapshots)) then
+    Result := FSnapshots[FSelectedSnapshotIndex].Chara;
+end;
+
+function TFormSerifDrawSettings.SelectedSyncColor: Cardinal;
+begin
+  Result := FSettings.ResolveSyncColor(SelectedSyncRoleName, FAnimationSyncColor);
+end;
+
+function TFormSerifDrawSettings.SyncColorEditSource: TSerifDrawSyncColorSource;
+begin
+  if IsRoleNameEditorActive then
+    Result := scsRole
+  else
+    Result := FSettings.SyncColorSource;
+end;
+
+function TFormSerifDrawSettings.CanEditSelectedSyncColor: Boolean;
+begin
+  case SyncColorEditSource of
+    scsFixed: Result := True;
+    scsRole: Result := SerifDrawRoleNameKey(SelectedSyncRoleName) <> '';
+  else
+    Result := False;
+  end;
+end;
+
+procedure TFormSerifDrawSettings.SyncColorSourceChange(Sender: TObject);
+begin
+  if FUpdatingControls or IsRoleNameEditorActive or
+    (FSyncColorSourceComboBox.ItemIndex < 0) then Exit;
+  FSettings.SyncColorSource := TSerifDrawSyncColorSource(FSyncColorSourceComboBox.ItemIndex);
+  UpdateToolbarColorAccents;
+  RenderSelectedPreview(IsRoleNameEditorActive);
+end;
+
+procedure TFormSerifDrawSettings.UpdateSyncColorControls;
+var
+  CanSelectSync, ShowSync, ShowEmotion, LayoutChanged, WasUpdating: Boolean;
+begin
+  CanSelectSync := not IsFrameEditorActive;
+  ShowSync := CanSelectSync and (FColorTarget = sctSync);
+  ShowEmotion := CanSelectSync and not IsRoleNameEditorActive and
+    not ShowSync and (Length(FEmotionColorTargets) > 0);
+  LayoutChanged := (FSyncColorSourceComboBox.Visible <> ShowSync) or
+    (FEmotionColorComboBox.Visible <> ShowEmotion);
+  WasUpdating := FUpdatingControls;
+  FUpdatingControls := True;
+  try
+    FSyncColorSourceComboBox.Visible := ShowSync;
+    FSyncColorSourceComboBox.Enabled := not IsRoleNameEditorActive;
+    if FSyncColorSourceComboBox.ItemIndex <> Ord(SyncColorEditSource) then
+      FSyncColorSourceComboBox.ItemIndex := Ord(SyncColorEditSource);
+    FEmotionColorComboBox.Visible := ShowEmotion;
+    FToolbarSyncColor.Enabled := CanSelectSync;
+    FColorPresetComboBox.Enabled := not ShowSync or CanEditSelectedSyncColor;
+    FColorPresetSearch.Enabled := FColorPresetComboBox.Enabled;
+  finally
+    FUpdatingControls := WasUpdating;
+  end;
+  if LayoutChanged then LayoutDpiControls;
 end;
 
 function TFormSerifDrawSettings.SelectedTextStyle: TSerifDrawLayerStyle;
@@ -1827,7 +1958,7 @@ begin
   finally
     FEmotionColorComboBox.Items.EndUpdate;
   end;
-  FEmotionColorComboBox.Visible := Length(FEmotionColorTargets) > 0;
+  UpdateSyncColorControls;
   LayoutDpiControls;
 end;
 
@@ -3413,6 +3544,34 @@ begin
     Result.Bottom := Result.Top + 1;
 end;
 
+procedure TFormSerifDrawSettings.ApplyPreviewSyncHighlight(
+  const ARequest: TTextRenderRequest; const AImage: TTextRenderImage);
+var
+  HighlightImage: TTextRenderImage;
+  HighlightRequest: TTextRenderRequest;
+  HighlightX, HighlightY: Integer;
+  Metrics: TTextRenderMetrics;
+begin
+  if (FColorTarget <> sctSync) or (AImage = nil) then
+    Exit;
+  HighlightRequest := ARequest;
+  PrepareSerifSyncHighlight(HighlightRequest, SelectedSyncColor);
+  HighlightImage := FPreviewRenderer.Render(HighlightRequest, Metrics);
+  try
+    if HighlightImage = nil then
+      Exit;
+    HighlightX := HighlightImage.Bounds.Left - HighlightImage.LayoutBounds.Left -
+      (AImage.Bounds.Left - AImage.LayoutBounds.Left);
+    HighlightY := HighlightImage.Bounds.Top - HighlightImage.LayoutBounds.Top -
+      (AImage.Bounds.Top - AImage.LayoutBounds.Top);
+    for var I := 0 to (Length(HighlightImage.TextUnitImages) + 1) div 2 - 1 do
+      CompositeTextUnitPixels(HighlightImage.TextUnitImages[I], AImage,
+        HighlightX, HighlightY, 0, 0, False);
+  finally
+    HighlightImage.Free;
+  end;
+end;
+
 procedure TFormSerifDrawSettings.RenderSelectedPreview(
   const ARenderCompanion: Boolean);
 var
@@ -3466,6 +3625,8 @@ begin
   CompanionBitmap := nil;
   try
     NewImage := FPreviewRenderer.Render(Request, Metrics);
+    if not IsRoleNameEditorActive then
+      ApplyPreviewSyncHighlight(Request, NewImage);
     UpdatePreviewBitmap(NewImage);
     FreeAndNil(FPreviewImage);
     FPreviewImage := NewImage;
@@ -3497,6 +3658,8 @@ begin
       end;
       ApplySerifDrawTextStyle(Request, Style, RenderScale);
       CompanionImage := FPreviewRenderer.Render(Request, Metrics);
+      if IsRoleNameEditorActive then
+        ApplyPreviewSyncHighlight(Request, CompanionImage);
       CompanionBitmap := CreatePreviewBitmap(CompanionImage);
       FreeAndNil(FCompanionPreviewImage);
       FCompanionPreviewImage := CompanionImage;
@@ -3528,7 +3691,7 @@ var
   Alpha: Cardinal;
   Style: TSerifDrawLayerStyle;
 begin
-  if FUpdatingControls or (Sender <> FOpacityTrack) then
+  if FUpdatingControls or (Sender <> FOpacityTrack) or (FOpacityTarget = sotSync) then
     Exit;
   if FOpacityTarget = sotText then
     Style := SelectedColorStyle
@@ -3566,6 +3729,7 @@ begin
   WasUpdating := FUpdatingControls;
   FUpdatingControls := True;
   try
+    FOpacityTrack.Enabled := FOpacityTarget <> sotSync;
     Style := SelectedColorStyle;
     Alpha := 255;
     case FOpacityTarget of
@@ -3628,6 +3792,16 @@ begin
   end;
   if Button.Tag = 12 then
   begin
+    if FColorTarget = sctSync then
+    begin
+      case SyncColorEditSource of
+        scsFixed: FSettings.FixedSyncColor := 0;
+        scsRole: FSettings.RemoveRoleSyncColor(SelectedSyncRoleName);
+      end;
+      UpdateToolbarColorAccents;
+      RenderSelectedPreview(IsRoleNameEditorActive);
+      Exit;
+    end;
     Emotion := SelectedEmotionColorTarget;
     if Emotion <> '' then
       FSettings.RemoveEmotionFillColor(FSnapshots[FSelectedSnapshotIndex].Chara, Emotion)
@@ -3670,6 +3844,7 @@ procedure TFormSerifDrawSettings.UpdateColorPicker;
 var
   Argb: Cardinal;
   Style: TSerifDrawLayerStyle;
+  WasUpdating: Boolean;
 begin
   Style := SelectedColorStyle;
   Argb := Style.FillColor;
@@ -3679,11 +3854,13 @@ begin
     sctOuterOutline: Argb := Style.OuterOutlineColor;
     sctShadow: Argb := Style.ShadowColor;
     sctBlur: Argb := Style.BlurColor;
+    sctSync: Argb := SelectedSyncColor;
   end;
+  WasUpdating := FUpdatingControls;
   FUpdatingControls := True;
   try
     if FColorPicker <> nil then
-      FColorPicker.Enabled := True;
+      FColorPicker.Enabled := (FColorTarget <> sctSync) or CanEditSelectedSyncColor;
     if FToolbarFillColor <> nil then
       FToolbarFillColor.CheckState := TFormattingToolbarCheckState(
         Ord(FOpacityTarget = sotText));
@@ -3699,11 +3876,13 @@ begin
     if FToolbarBlurColor <> nil then
       FToolbarBlurColor.CheckState := TFormattingToolbarCheckState(
         Ord(FOpacityTarget = sotBlur));
+    if FToolbarSyncColor <> nil then
+      FToolbarSyncColor.CheckState := TFormattingToolbarCheckState(
+        Ord(FOpacityTarget = sotSync));
     if FColorPicker <> nil then
-      FColorPicker.Color := RGB((Argb shr 16) and $FF,
-        (Argb shr 8) and $FF, Argb and $FF);
+      FColorPicker.Color := PresetColor(Argb);
   finally
-    FUpdatingControls := False;
+    FUpdatingControls := WasUpdating;
   end;
 end;
 
@@ -3748,6 +3927,8 @@ begin
     (Style.ShadowColor shr 8) and $FF, Style.ShadowColor and $FF);
   if FToolbarShadowColor <> nil then
     FToolbarShadowColor.AccentColor := Color;
+  FToolbarSyncColor.AccentColor := PresetColor(SelectedSyncColor);
+  UpdateSyncColorControls;
   UpdateColorPicker;
   UpdateResetSelectedColorButton;
 end;
@@ -3761,6 +3942,18 @@ var
 begin
   if FToolbarResetSelectedColor = nil then
     Exit;
+  if FColorTarget = sctSync then
+  begin
+    case SyncColorEditSource of
+      scsFixed: HasOverride := FSettings.FixedSyncColor <> 0;
+      scsRole: HasOverride := FSettings.TryGetRoleSyncColor(SelectedSyncRoleName, Color);
+    else
+      HasOverride := False;
+    end;
+    FToolbarResetSelectedColor.Enabled := HasOverride;
+    FToolbarResetSelectedColor.Hint := '同期色の指定を解除';
+    Exit;
+  end;
   Emotion := SelectedEmotionColorTarget;
   if Emotion <> '' then
   begin

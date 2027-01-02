@@ -53,7 +53,7 @@ implementation
 
 uses
   System.SysUtils, System.JSON, System.Math, System.Generics.Collections, Winapi.Windows,
-  PluginFilterTable, PluginFilterSerifDrawStyle;
+  PluginFilterTable, PluginFilterSerifDrawStyle, PluginFilterSerifDrawSettings;
 
 const
   DEFAULT_SPEED = 1.00;
@@ -64,7 +64,6 @@ const
   SPEED_MAX = 100.00;
   SIZE_MIN = 1.00;
   SIZE_MAX = 1000.00;
-  SYNC_COLOR_DEFAULT = $0000FFFF;
   TRACK_STEP = 0.01;
   SYNC_OFFSET_MIN = -100.00;
   SYNC_OFFSET_MAX = 100.00;
@@ -223,7 +222,8 @@ begin
     @SyncModeList[0]);
   AddSelect(SyncShapeItem, '同期 形', SERIF_ANIMATION_SYNC_SHAPE_AUTO,
     @SyncShapeList[0]);
-  AddColor(SyncColorItem, '同期 色', SYNC_COLOR_DEFAULT);
+  AddColor(SyncColorItem, '同期 色', RGB((SERIF_SYNC_DEFAULT_COLOR shr 16) and $FF,
+    (SERIF_SYNC_DEFAULT_COLOR shr 8) and $FF, SERIF_SYNC_DEFAULT_COLOR and $FF));
   AddTrack(SyncSizeItem, '同期 サイズ', SYNC_SIZE_DEFAULT, SIZE_MIN, SIZE_MAX,
     TRACK_STEP);
   AddTrack(SyncOffsetXItem, '同期 オフセットX', 0.00, SYNC_OFFSET_MIN,

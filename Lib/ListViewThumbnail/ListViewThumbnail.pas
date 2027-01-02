@@ -93,6 +93,8 @@ type
     procedure ShowItem(const Caption: string; Index: Integer = -1);
     // リスト更新後の後処理
     procedure ShowEnd;
+    // 項目と列を作り直さず、未生成のサムネイルを読み込む。
+    procedure StartPendingThumbnails;
     // 指定アイテムのみ再描画対象にする
     procedure ShowItemRefresh(Index: Integer);
     // 指定インデックスからサムネイル生成を進める
@@ -400,15 +402,18 @@ begin
 
   Items.BeginUpdate;
   try
-    if not FDrawThmbnail then Exit;
-
-    if FDrawIndex < Items.Count then
-    begin
-      StartThread;
-      RequestThumbnail(FDrawIndex);
-    end;
+    StartPendingThumbnails;
   finally
     Items.EndUpdate();
+  end;
+end;
+
+procedure TListViewThumbnail.StartPendingThumbnails;
+begin
+  if FDrawThmbnail and (FDrawIndex >= 0) and (FDrawIndex < Items.Count) then
+  begin
+    StartThread;
+    RequestThumbnail(FDrawIndex);
   end;
 end;
 

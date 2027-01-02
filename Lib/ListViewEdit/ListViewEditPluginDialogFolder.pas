@@ -195,6 +195,8 @@ begin
   FFlags :=  SHCONTF_INCLUDEHIDDEN or SHCONTF_FOLDERS;
 
   FTreeDir := TTreeView.Create(Self);
+  if not Application.ShowHint then
+    FTreeDir.ToolTips := False;
   FTreeDir.Parent := Self;
   FTreeDir.Align := alClient;
   FTreeDir.HideSelection := False;

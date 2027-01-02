@@ -107,6 +107,7 @@ type
     function GetTopIndex: Integer;
     procedure SetHintsEnabled(const Value: Boolean);
   protected
+    procedure CreateWnd; override;
     procedure Resize; override;
     procedure DrawItem(Item: TListItem; rItem: TRect; State: TOwnerDrawState);override;
     procedure DrawTextAutoWrap(Canvas: TCanvas; var R: TRect; const Text: string);
@@ -215,6 +216,19 @@ begin
   BevelInner := bvNone;
   FImages := TImageList.Create(Self);
   FEditBrush := CreateSolidBrush(A2SCEditBackground);
+end;
+
+procedure TListViewEx.CreateWnd;
+var
+  ToolTipWindow: HWND;
+begin
+  inherited;
+  if not Application.ShowHint then
+  begin
+    ToolTipWindow := ListView_GetToolTips(Handle);
+    if ToolTipWindow <> 0 then
+      SendMessage(ToolTipWindow, TTM_ACTIVATE, 0, 0);
+  end;
 end;
 
 //--------------------------------------------------------------------------//
@@ -889,6 +903,8 @@ var
   NewHint: string;
   i : Integer;
 begin
+  if not Application.ShowHint then
+    Exit;
   if not FHintsEnabled then
   begin
     Hint := '';
@@ -925,7 +941,7 @@ end;
 
 procedure TListViewEx.CMHintShow(var Msg: TCMHintShow);
 begin
-  if not FHintsEnabled then
+  if not Application.ShowHint or not FHintsEnabled then
   begin
     Msg.Result := 1;
     Exit;

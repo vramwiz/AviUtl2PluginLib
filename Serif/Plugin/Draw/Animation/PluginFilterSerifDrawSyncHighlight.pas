@@ -3,7 +3,11 @@ unit PluginFilterSerifDrawSyncHighlight;
 interface
 
 uses
-  System.Types;
+  System.Types, TextRendererTypes;
+
+procedure PrepareSerifSyncHighlight(var ARequest: TTextRenderRequest; AColor: Cardinal);
+procedure CompositeTextUnitPixels(const AUnitImage, ADestinationImage: TTextRenderImage;
+  const AEffectX, AEffectY, ABandTop, ABandBottom: Integer; const AClipToBand: Boolean);
 
 function CalculateSerifSyncHighlightIndex(const AUnitCount: Integer;
   const AProgress: Double): Integer;
@@ -21,7 +25,49 @@ function CalculateSerifSyncHighlightRectAtIndex(
 implementation
 
 uses
-  System.Math;
+  System.Math, System.UITypes;
+
+procedure PrepareSerifSyncHighlight(var ARequest: TTextRenderRequest; AColor: Cardinal);
+begin
+  ARequest.FillColor := AColor;
+  // フチの幅とぼかしを維持し、本文と同じグリフ座標で描画する。
+  ARequest.Outlines := Copy(ARequest.Outlines);
+  for var I := 0 to High(ARequest.Outlines) do
+    ARequest.Outlines[I].Color := TAlphaColorRec.Null;
+  ARequest.Shadows := nil;
+  ARequest.CaptureTextUnits := True;
+end;
+
+procedure CompositeTextUnitPixels(const AUnitImage, ADestinationImage: TTextRenderImage;
+  const AEffectX, AEffectY, ABandTop, ABandBottom: Integer; const AClipToBand: Boolean);
+var
+  Column, DestinationX, DestinationY, FirstColumn, LastColumn, Row: Integer;
+  Destination, Source: PTextRenderPixel;
+begin
+  if AUnitImage = nil then Exit;
+  DestinationX := AEffectX + AUnitImage.Bounds.Left;
+  FirstColumn := Max(0, -DestinationX);
+  LastColumn := Min(AUnitImage.Width, ADestinationImage.Width - DestinationX);
+  if FirstColumn >= LastColumn then Exit;
+  for Row := 0 to AUnitImage.Height - 1 do
+  begin
+    DestinationY := AEffectY + AUnitImage.Bounds.Top + Row;
+    if (DestinationY < 0) or (DestinationY >= ADestinationImage.Height) or
+      (AClipToBand and ((DestinationY < ABandTop) or (DestinationY >= ABandBottom))) then
+      Continue;
+    Source := PTextRenderPixel(PByte(AUnitImage.Data) + NativeInt(Row) * AUnitImage.Stride +
+      NativeInt(FirstColumn) * SizeOf(TTextRenderPixel));
+    Destination := PTextRenderPixel(PByte(ADestinationImage.Data) +
+      NativeInt(DestinationY) * ADestinationImage.Stride +
+      NativeInt(DestinationX + FirstColumn) * SizeOf(TTextRenderPixel));
+    for Column := FirstColumn to LastColumn - 1 do
+    begin
+      BlendStraightAlpha(Source^, Destination^);
+      Inc(Source);
+      Inc(Destination);
+    end;
+  end;
+end;
 
 function CalculateSerifSyncHighlightIndex(const AUnitCount: Integer;
   const AProgress: Double): Integer;

@@ -69,7 +69,7 @@ begin
     'Animation speed default mismatch.');
   Require(DuringEmotionItem.Value = 0,
     'Emotion animation must default to disabled.');
-  Require(CurrentSerifDrawAnimationParameters.SyncColor = Cardinal($FFFFFF00),
+  Require(CurrentSerifDrawAnimationParameters.SyncColor = Cardinal($FFE6CF45),
     'Sync-animation color default mismatch.');
   Require(SyncSizeItem.Value = 120.0,
     'Sync-animation size must default to 120 percent.');

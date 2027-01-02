@@ -45,7 +45,8 @@ type
     function IndexOfFileName(FileName : string) : Integer;
     // 拡張子に一致するファイル数を返す
     function GetExtensionScore(FileNames : TStringList) :Integer;
-    // ファイル一覧を追加
+    // 表示対象の未登録ファイルを1件追加する。
+    function AddFile(const FileName: string): T;
     procedure AddFiles(FileNames : TStringList);virtual;
     procedure DelFiles(FileNames : TStringList);virtual;
     property Files[Index : Integer] : TExplorerFileItem read GetFiles;default;
@@ -68,12 +69,23 @@ begin
   inherited;
 end;
 
+function TExplorerFileList<T>.AddFile(const FileName: string): T;
+begin
+  Result := nil;
+  if IsExcludedFile(FileName) or not IsVisibleExtension(FileName) or
+    (IndexOfFileName(FileName) >= 0) then
+    Exit;
+
+  Result := AddNew;
+  Result.FileName := FileName;
+  Result.Name := ChangeFileExt(ExtractFileName(FileName), '');
+end;
+
 procedure TExplorerFileList<T>.AddFiles(FileNames: TStringList);
 var
   i, j : Integer;
   Item : TExplorerFileItem;
   Exists : Boolean;
-  s : string;
 begin
   {--------------------------------------------
     ① 実ファイルに存在しない項目を削除
@@ -107,17 +119,7 @@ begin
     ② 実ファイルに存在し、リストに無いものを追加
   --------------------------------------------}
   for j := 0 to FileNames.Count - 1 do
-  begin
-    s := FileNames[j];
-    // 表示対象外のファイルは一覧へ追加しない
-    if IsExcludedFile(s) then Continue;
-    if not IsVisibleExtension(s) then Continue;                 // 対象外の拡張子なので無視
-    if IndexOfFileName(s) <> -1 then Continue;                  // すでにリストに存在する
-
-    Item := TExplorerFileItem(AddNew);
-    Item.FileName := s;             // 実ファイル名を登録
-    Item.Name := ChangeFileExt(ExtractFileName(s), ''); // 表示名を生成
-  end;
+    AddFile(FileNames[j]);
 end;
 
 

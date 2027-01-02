@@ -292,40 +292,6 @@ begin
   end;
 end;
 
-procedure CompositeTextUnitPixels(const AUnitImage,
-  ADestinationImage: TTextRenderImage; const AEffectX, AEffectY,
-  ABandTop, ABandBottom: Integer; const AClipToBand: Boolean);
-var
-  Column: Integer;
-  Destination: PTextRenderPixel;
-  DestinationY: Integer;
-  Row: Integer;
-  Source: PTextRenderPixel;
-begin
-  if AUnitImage = nil then
-    Exit;
-  for Row := 0 to AUnitImage.Height - 1 do
-  begin
-    DestinationY := AEffectY + AUnitImage.Bounds.Top + Row;
-    if (DestinationY < 0) or (DestinationY >= ADestinationImage.Height) or
-      (AClipToBand and ((DestinationY < ABandTop) or
-        (DestinationY >= ABandBottom))) then
-      Continue;
-    Source := PTextRenderPixel(PByte(AUnitImage.Data) +
-      NativeInt(Row) * AUnitImage.Stride);
-    Destination := PTextRenderPixel(PByte(ADestinationImage.Data) +
-      NativeInt(DestinationY) * ADestinationImage.Stride +
-      NativeInt(AEffectX + AUnitImage.Bounds.Left) *
-        SizeOf(TTextRenderPixel));
-    for Column := 0 to AUnitImage.Width - 1 do
-    begin
-      BlendStraightAlpha(Source^, Destination^);
-      Inc(Source);
-      Inc(Destination);
-    end;
-  end;
-end;
-
 procedure CopyImagePixels(const ASourceImage, ADestinationImage:
   TTextRenderImage; const ADestinationX, ADestinationY, ABandTop,
   ABandBottom: Integer; const AClipToBand: Boolean);
@@ -722,20 +688,8 @@ begin
         end;
         if AParameters.SyncKind = SERIF_ANIMATION_SYNC_SPEECH_COLOR then
         begin
-          // 同期色は本文だけを小さな文字単位画像にする。影と縁取りは
-          // 完成済みの通常画像を一度転送し、毎フレーム再合成しない。
-          Request.FillColor := AParameters.SyncColor;
-          // 縁取りを削除すると行幅と中央揃え位置まで変わる。幅とぼかしは
-          // 残して透明色にし、通常画像と完全に同じグリフ座標を維持する。
-          SetLength(InvisibleOutlines, Length(Request.Outlines));
-          for OutlineIndex := 0 to High(Request.Outlines) do
-          begin
-            InvisibleOutlines[OutlineIndex] := Request.Outlines[OutlineIndex];
-            InvisibleOutlines[OutlineIndex].Color := TAlphaColorRec.Null;
-          end;
-          Request.Outlines := InvisibleOutlines;
-          Request.Shadows := nil;
-          Request.CaptureTextUnits := True;
+          PrepareSerifSyncHighlight(Request,
+            ASettings.ResolveSyncColor(ASnapshots[I].Chara, AParameters.SyncColor));
           CacheEntry.SyncImage := Renderer.Render(Request, Metrics);
           TotalLayoutMilliseconds := TotalLayoutMilliseconds +
             Metrics.LayoutMilliseconds;

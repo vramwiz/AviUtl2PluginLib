@@ -70,7 +70,7 @@ begin
           BackgroundHeight);
       Form.SetCaptureStatus(BackgroundStatus);
       Form.Caption := Form.Caption + ' - ' + SerifDrawStyleStatus;
-      Form.LoadSettings(CurrentSettings);
+      Form.LoadSettings(CurrentSettings, CurrentSerifDrawAnimationParameters.SyncColor);
       Form.SetSnapshots(CopyKnownSerifDrawSnapshots);
       Form.ShowModal;
       if not Form.TryGetSettings(SelectedSettings, ErrorText) then

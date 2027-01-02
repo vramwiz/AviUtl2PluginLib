@@ -69,7 +69,8 @@ type
     tbgFrameInnerOutline,
     tbgFrameInnerPanel,
     tbgFrameShadow,
-    tbgVisibility
+    tbgVisibility,
+    tbgSyncColor
   );
 
   TFormattingToolbarButton = class;
@@ -366,7 +367,8 @@ var
       TEXT_FLAGS);
   end;
 
-  procedure DrawColorGlyph(PointRight: Boolean);
+  procedure DrawColorGlyph(PointRight: Boolean; const Symbol: string = 'A';
+    ShowArrow: Boolean = True);
   var
     ArrowX: Integer;
   begin
@@ -377,7 +379,7 @@ var
     Canvas.Font.Height := -Max(8, H * 50 div 100);
     Canvas.Font.Style := [];
     Canvas.Font.Color := TextColor;
-    DrawText(Canvas.Handle, 'A', 1, R, TEXT_FLAGS);
+    DrawText(Canvas.Handle, PChar(Symbol), Length(Symbol), R, TEXT_FLAGS);
     Canvas.Pen.Width := Max(3, H div 7);
     Canvas.Pen.Color := BlendColor(BackColor, clWindowText, 150);
     Canvas.MoveTo(GlyphRect.Left + H div 5, GlyphRect.Bottom - H div 6);
@@ -387,6 +389,7 @@ var
     Canvas.MoveTo(GlyphRect.Left + H div 5, GlyphRect.Bottom - H div 6);
     Canvas.LineTo(GlyphRect.Right - H div 5, GlyphRect.Bottom - H div 6);
     Canvas.Pen.Width := 1;
+    if not ShowArrow then Exit;
     Canvas.Brush.Color := TextColor;
     if PointRight then
       ArrowX := GlyphRect.Right - 2
@@ -577,6 +580,8 @@ begin
       DrawColorGlyph(False);
     tbgAfterColor:
       DrawColorGlyph(True);
+    tbgSyncColor:
+      DrawColorGlyph(False, '♪', False);
     tbgOutline:
       begin
         Canvas.Brush.Style := bsClear;

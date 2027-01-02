@@ -63,6 +63,8 @@ uses
 constructor TDarkTreeView.Create(AOwner: TComponent);
 begin
   inherited;
+  if not Application.ShowHint then
+    ToolTips := False;
   FDesignFontHeight := DarkThemeDefaultFontHeight;
   FDesignIndent := 16;
   FDesignItemHeight := 20;

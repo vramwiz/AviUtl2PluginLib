@@ -44,6 +44,7 @@ const
   SERIF_TEXT_SHADOW_BLUR_MAX_PIXELS = 40.0;
   SERIF_TEXT_SHADOW_OFFSET_MAX_PIXELS = 120.0;
   SERIF_TEXT_SHADOW_SPREAD_MAX_PIXELS = 60.0;
+  SERIF_SYNC_DEFAULT_COLOR: Cardinal = $FFE6CF45;
 
 type
   TSerifDrawTextDecorationPreset = (sdpStandard, sdpDoubleOutline,
@@ -69,6 +70,13 @@ type
     RoleName: string;
     Emotion: string;
     FillColor: Cardinal;
+  end;
+
+  TSerifDrawSyncColorSource = (scsFixed, scsCharacter, scsRole);
+
+  TSerifDrawRoleSyncColor = record
+    RoleName: string;
+    Color: Cardinal;
   end;
 
   // 描画時に共通値と配役色を合成した一時的なスタイル。
@@ -252,6 +260,10 @@ type
     ShadowOffsetX: Double;
     ShadowOffsetY: Double;
     ShadowSpread: Double;
+    SyncColorSource: TSerifDrawSyncColorSource;
+    // 0 の場合は AviUtl2 の「同期 色」を使用する。
+    FixedSyncColor: Cardinal;
+    RoleSyncColors: TArray<TSerifDrawRoleSyncColor>;
     // 新規設定を既定値で初期化する。
     class function Default: TSerifDrawSettings; static;
     // 共通枠の保存フィールドを、描画・編集用の枠スタイルへまとめる。
@@ -272,6 +284,10 @@ type
     // 指定した配役・感情の本文色を設定または解除する。
     procedure SetEmotionFillColor(const ARoleName, AEmotion: string; const AColor: Cardinal);
     procedure RemoveEmotionFillColor(const ARoleName, AEmotion: string);
+    function ResolveSyncColor(const ARoleName: string; const AAnimationColor: Cardinal): Cardinal;
+    function TryGetRoleSyncColor(const ARoleName: string; out AColor: Cardinal): Boolean;
+    procedure SetRoleSyncColor(const ARoleName: string; AColor: Cardinal);
+    procedure RemoveRoleSyncColor(const ARoleName: string);
     // 配役名専用の文字装飾を描画・編集用スタイルへまとめる。
     function ResolveRoleNameStyle(const ALayer: Integer;
       const ARoleName: string): TSerifDrawLayerStyle;
@@ -778,7 +794,7 @@ begin
     .Replace('（CS）', '（旧版）');
 end;
 
-function ResolveCharacterOuterColor(const ARoleKey: string; const AFallback: Cardinal): Cardinal;
+function ResolveCharacterColor(const ARoleKey: string; const AFallback: Cardinal): Cardinal;
 var
   Character: TCharaDef;
   Color: Integer;
@@ -1003,6 +1019,8 @@ var
   EmotionSeparator: string;
   FS: TFormatSettings;
   I: Integer;
+  SyncEntry: TSerifDrawRoleSyncColor;
+  SyncSeparator: string;
 begin
   FS := InvariantFormatSettings;
   Result := 'SD7;fs=' + FormatFloat('0.###', FontSize, FS) +
@@ -1159,6 +1177,17 @@ begin
       IntToHex(EmotionColor.FillColor, 8);
     EmotionSeparator := '/';
   end;
+  if SyncColorSource <> scsFixed then
+    Result := Result + ';synccolorsource=' + IntToStr(Ord(SyncColorSource));
+  if FixedSyncColor <> 0 then
+    Result := Result + ';syncfixedcolor=' + IntToHex(FixedSyncColor, 8);
+  SyncSeparator := ';syncrolecolors=';
+  for SyncEntry in RoleSyncColors do
+  begin
+    Result := Result + SyncSeparator + EncodeTextHex(SyncEntry.RoleName) +
+      ',' + IntToHex(SyncEntry.Color, 8);
+    SyncSeparator := '/';
+  end;
 end;
 
 function TSerifDrawSettings.ResolveStyle(
@@ -1206,7 +1235,7 @@ begin
     end;
   if Result.UseCharacterOuterColor and not Result.HasOuterOutlineColor and
     Result.OutlineEnabled and (Result.OuterOutlineWidth > 0) then
-    Result.OuterOutlineColor := ResolveCharacterOuterColor(Key, Result.OuterOutlineColor);
+    Result.OuterOutlineColor := ResolveCharacterColor(Key, Result.OuterOutlineColor);
   if TryGetEmotionFillColor(ARoleName, AEmotion, EmotionColor) then
     Result.FillColor := EmotionColor;
 end;
@@ -1255,7 +1284,7 @@ begin
     end;
   if Result.UseCharacterOuterColor and not Result.HasOuterOutlineColor and
     Result.OutlineEnabled and (Result.OuterOutlineWidth > 0) then
-    Result.OuterOutlineColor := ResolveCharacterOuterColor(Key, Result.OuterOutlineColor);
+    Result.OuterOutlineColor := ResolveCharacterColor(Key, Result.OuterOutlineColor);
 end;
 
 function TSerifDrawSettings.ResolveFrameStyle(
@@ -1494,6 +1523,70 @@ begin
     SerifDrawRoleNameKey(ARoleName), SerifDrawRoleNameKey(AEmotion));
   if Index >= 0 then
     Delete(EmotionFillColors, Index, 1);
+end;
+
+function FindRoleSyncColor(const AColors: TArray<TSerifDrawRoleSyncColor>;
+  const ARoleKey: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(AColors) do
+    if AColors[I].RoleName = ARoleKey then Exit(I);
+  Result := -1;
+end;
+
+function TSerifDrawSettings.ResolveSyncColor(const ARoleName: string;
+  const AAnimationColor: Cardinal): Cardinal;
+var
+  RoleColor: Cardinal;
+begin
+  Result := FixedSyncColor;
+  if Result = 0 then Result := AAnimationColor;
+  if Result = 0 then Result := SERIF_SYNC_DEFAULT_COLOR;
+  case SyncColorSource of
+    scsCharacter:
+      Result := ResolveCharacterColor(SerifDrawRoleNameKey(ARoleName), Result);
+    scsRole:
+      if TryGetRoleSyncColor(ARoleName, RoleColor) then Result := RoleColor;
+  end;
+end;
+
+function TSerifDrawSettings.TryGetRoleSyncColor(const ARoleName: string;
+  out AColor: Cardinal): Boolean;
+var
+  Index: Integer;
+begin
+  Index := FindRoleSyncColor(RoleSyncColors, SerifDrawRoleNameKey(ARoleName));
+  Result := Index >= 0;
+  AColor := 0;
+  if Result then AColor := RoleSyncColors[Index].Color;
+end;
+
+procedure TSerifDrawSettings.SetRoleSyncColor(const ARoleName: string; AColor: Cardinal);
+var
+  Entry: TSerifDrawRoleSyncColor;
+  Index: Integer;
+begin
+  Entry.RoleName := SerifDrawRoleNameKey(ARoleName);
+  if Entry.RoleName = '' then Exit;
+  Entry.Color := AColor or $FF000000;
+  Index := FindRoleSyncColor(RoleSyncColors, Entry.RoleName);
+  if Index < 0 then
+  begin
+    Index := Length(RoleSyncColors);
+    SetLength(RoleSyncColors, Index + 1);
+  end
+  else
+    RoleSyncColors := Copy(RoleSyncColors);
+  RoleSyncColors[Index] := Entry;
+end;
+
+procedure TSerifDrawSettings.RemoveRoleSyncColor(const ARoleName: string);
+var
+  Index: Integer;
+begin
+  Index := FindRoleSyncColor(RoleSyncColors, SerifDrawRoleNameKey(ARoleName));
+  if Index >= 0 then Delete(RoleSyncColors, Index, 1);
 end;
 
 procedure TSerifDrawSettings.RemoveLayerColors(const ARoleName: string);
@@ -2316,6 +2409,43 @@ begin
         OuterOutlineColors := Value
       else if Key = 'roleoutercolors' then
         RoleNameOuterOutlineColors := Value
+      else if Key = 'synccolorsource' then
+      begin
+        var Source: Integer;
+        if not TryStrToInt(Value, Source) or
+          (Source < Ord(Low(TSerifDrawSyncColorSource))) or
+          (Source > Ord(High(TSerifDrawSyncColorSource))) then
+        begin
+          AError := 'Invalid sync color source.';
+          Exit(False);
+        end;
+        ASettings.SyncColorSource := TSerifDrawSyncColorSource(Source);
+      end
+      else if Key = 'syncfixedcolor' then
+      begin
+        if not TryParseColor(Value, ASettings.FixedSyncColor) then
+        begin
+          AError := 'Invalid fixed sync color.';
+          Exit(False);
+        end;
+        ASettings.FixedSyncColor := ASettings.FixedSyncColor or $FF000000;
+      end
+      else if (Key = 'syncrolecolors') and (Value <> '') then
+      begin
+        for var Entry in Value.Split(['/']) do
+        begin
+          var Fields := Entry.Split([',']);
+          var RoleName: string;
+          var Color: Cardinal;
+          if (Length(Fields) <> 2) or not TryDecodeTextHex(Fields[0], RoleName) or
+            (SerifDrawRoleNameKey(RoleName) = '') or not TryParseColor(Fields[1], Color) then
+          begin
+            AError := 'Invalid per-role sync colors.';
+            Exit(False);
+          end;
+          ASettings.SetRoleSyncColor(RoleName, Color);
+        end;
+      end
       else if (Key = 'emotecolors') and (Value <> '') then
       begin
         for EmotionEntry in Value.Split(['/']) do

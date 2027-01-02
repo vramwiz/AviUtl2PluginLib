@@ -301,6 +301,8 @@ end;
 constructor TPsdFileTreeView.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
+  if not Application.ShowHint then
+    ToolTips := False;
 
   Color := A2SCTreeViewBackground;
   Font.Color := clWhite;

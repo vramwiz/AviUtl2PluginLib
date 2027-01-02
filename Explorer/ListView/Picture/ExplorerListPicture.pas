@@ -79,6 +79,7 @@ type
     // Ctrl＋マウスホイールによる拡大縮小用
     procedure WMMouseWheel(var Msg: TWMMouseWheel); message WM_MOUSEWHEEL;
     procedure DoGetDisplayBitmap(Index: Integer;Bitmap : TBitmap);override;
+    procedure DoWatchAdd(const FileNames: TStringList); override;
     procedure SetZoomIndex(const Value: Integer);override;
   public
     constructor Create(AOwner: TComponent); override;
@@ -96,7 +97,7 @@ type
 
 implementation
 
-uses  AppFolderUtils,PngImage,ClipboardWatcher,AviUtl2Picture,
+uses  System.IOUtils,AppFolderUtils,PngImage,ClipboardWatcher,AviUtl2Picture,
       ListViewEditPluginLib,ListViewEditPluginDialog;
 
 const
@@ -241,31 +242,62 @@ end;
 
 procedure TExplorerListViewPicture.ItemPaste;
 var
-  FileName : string;
-  Bmp : TBitmap;
-  Png :TPngImage;
+  Bmp: TBitmap;
+  FileName, TempFileName: string;
+  Item: TExplorerFilePicturelItem;
+  Png: TPngImage;
 begin
-  FileName := FFolder;
-  FileName := FileName + 'Screenshot_' + FormatDateTime('yyyymmddhhnnsszzz', Now) + '.png';
+  if (FFiles = nil) or (FFolder = '') then Exit;
 
   Bmp := TBitmap.Create;
   Png := TPngImage.Create;
   try
-    if GetClipboardPng(Png) then begin
-      Png.SaveToFile(FileName);
-    end
-    else if GetClipboardBitmap(Bmp) then begin
+    if not GetClipboardPng(Png) then
+    begin
+      if not GetClipboardBitmap(Bmp) then Exit;
       Png.Assign(Bmp);
-      Png.SaveToFile(FileName);
-    end
-    else begin
-      exit;
     end;
 
+    FileName := FFolder + 'Screenshot_' +
+      FormatDateTime('yyyymmddhhnnsszzz', Now) + '.png';
+    TempFileName := FFolder + ChangeFileExt(TPath.GetRandomFileName, '.tmp');
+    try
+      // 保存途中の画像をフォルダ監視に登録させない。
+      Png.SaveToFile(TempFileName);
+      TFile.Move(TempFileName, FileName);
+    finally
+      if FileExists(TempFileName) then DeleteFile(TempFileName);
+    end;
   finally
     Png.Free;
     Bmp.Free;
   end;
+
+  Item := FFiles.AddFile(FileName);
+  if Item = nil then Exit;
+
+  // 既存の項目とサムネイルを保持して、新しい画像を末尾に追加する。
+  ShowBegin(0);
+  try
+    ShowItem(Item.Name);
+  finally
+    StartPendingThumbnails;
+  end;
+  FFiles.SaveToFile;
+end;
+
+procedure TExplorerListViewPicture.DoWatchAdd(const FileNames: TStringList);
+var
+  FileName: string;
+begin
+  if (FFiles = nil) or (FileNames = nil) then Exit;
+  // 貼り付け直後に表示済みのファイルだけが通知された場合は更新不要。
+  for FileName in FileNames do
+    if (FFiles.IndexOfFileName(FileName) < 0) and FileExists(FileName) then
+    begin
+      inherited;
+      Exit;
+    end;
 end;
 
 procedure TExplorerListViewPicture.OnDrag(Sender: TObject;FileNames: TStringList);
